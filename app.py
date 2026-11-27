@@ -170,6 +170,7 @@ enrollments = Table(
     Column("confirm_status", Text, nullable=True),   # admin-added in GĐ3: 'pending' | 'accepted' (NULL = no confirmation needed)
     Column("confirm_at", Text, nullable=True),
     Column("proposed_by_teacher_id", Integer, nullable=True),   # set when a homeroom teacher (GVCN) proposed the class
+    Column("attend_periods", Text, nullable=True),   # NULL = attends every period; "2" / "2,3" = split attendance (clash resolved)
 )
 
 rooms = Table(
@@ -483,7 +484,7 @@ def init_db():
             conn.commit()
         except Exception:
             conn.rollback()
-        for _tbl, _col in (("enrollments", "confirm_status TEXT"), ("enrollments", "confirm_at TEXT"),
+        for _tbl, _col in (("enrollments", "attend_periods TEXT"), ("enrollments", "confirm_status TEXT"), ("enrollments", "confirm_at TEXT"),
                            ("enrollments", "proposed_by_teacher_id INTEGER"), ("student_enroll_log", "note TEXT")):
             try:
                 conn.execute(text(f"ALTER TABLE {_tbl} ADD COLUMN {_col}"))
@@ -899,7 +900,7 @@ def _fill_attendance_sheet(ws, cls, teacher_row, enrolled):
     left     = Alignment(horizontal="left",   vertical="center")
     thin     = Side(style="thin", color="CBD5E1")
     border   = Border(left=thin, right=thin, top=thin, bottom=thin)
-    TOTAL_COLS = 9
+    TOTAL_COLS = 10
 
     # ── Title (row 1)
     title = f"DANH SÁCH HỌC SINH ĐĂNG KÝ — {cls.subject or ''} Khối {cls.grade}"
@@ -936,7 +937,7 @@ def _fill_attendance_sheet(ws, cls, teacher_row, enrolled):
 
     # ── Column headers (row 8)
     ATT_HDR = "..…/…."
-    headers = ["STT", "Họ tên", "Lớp", "Khối", "Thời gian đăng ký",
+    headers = ["STT", "Họ tên", "Lớp", "Khối", "Thời gian đăng ký", "Ghi chú",
                ATT_HDR, ATT_HDR, ATT_HDR, ATT_HDR]
     ws.append(headers)
     hdr_row = ws.max_row
@@ -944,7 +945,7 @@ def _fill_attendance_sheet(ws, cls, teacher_row, enrolled):
         cell = ws.cell(hdr_row, col)
         cell.alignment = center
         cell.border = border
-        is_att = col > 5
+        is_att = col > 6
         cell.font = att_font if is_att else hdr_font
         cell.fill = att_fill if is_att else hdr_fill
 
@@ -959,6 +960,7 @@ def _fill_attendance_sheet(ws, cls, teacher_row, enrolled):
                 ts = str(s.enrolled_at)
         row_data = [i, _name_fmt(s.full_name), s.class_name or "",
                     s.grade if hasattr(s, "grade") else cls.grade, ts,
+                    _attend_note(cls, getattr(s, "attend_periods", None)),
                     "", "", "", ""]
         ws.append(row_data)
         r = ws.max_row
@@ -966,8 +968,8 @@ def _fill_attendance_sheet(ws, cls, teacher_row, enrolled):
         for col in range(1, TOTAL_COLS + 1):
             cell = ws.cell(r, col)
             cell.border = border
-            cell.alignment = center if col in (1, 3, 4, 6, 7, 8, 9) else left
-            if col > 5:
+            cell.alignment = center if col in (1, 3, 4, 7, 8, 9, 10) else left
+            if col > 6:
                 cell.fill = att_fill
             elif alt:
                 cell.fill = alt
@@ -975,13 +977,13 @@ def _fill_attendance_sheet(ws, cls, teacher_row, enrolled):
     # ── Signature row (immediately after last student, matching sample format)
     ws.append(["Giáo viên bộ môn ký xác nhận"])
     sig_row = ws.max_row
-    ws.merge_cells(f"A{sig_row}:E{sig_row}")
+    ws.merge_cells(f"A{sig_row}:F{sig_row}")
     ws.cell(sig_row, 1).font = Font(size=11)
     ws.cell(sig_row, 1).alignment = center
     ws.cell(sig_row, 1).fill = PatternFill("solid", fgColor="DBEAFE")
 
     # ── Column widths (A wider to fit info labels like "Thời gian")
-    for col_letter, w in zip("ABCDEFGHI", [14, 28, 10, 8, 20, 11, 11, 11, 11]):
+    for col_letter, w in zip("ABCDEFGHIJ", [14, 28, 10, 8, 20, 30, 11, 11, 11, 11]):
         ws.column_dimensions[col_letter].width = w
 
 
@@ -998,11 +1000,62 @@ def _build_attendance_excel(cls, teacher_row, enrolled, filename):
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def _periods(start, dur, attend=None):
+    """Periods a student actually attends in a class: all of them, or the subset in `attend` ("2" / "2,3")."""
+    base = set(range(int(start), int(start) + int(dur)))
+    if attend:
+        sel = {int(x) for x in str(attend).split(",") if x.strip().isdigit()} & base
+        if sel:
+            return sel
+    return base
+
+
+def _contiguous(ps):
+    return bool(ps) and max(ps) - min(ps) + 1 == len(ps)
+
+
+def _fmt_periods(ps):
+    ps = sorted(ps)
+    return f"{ps[0]}" if len(ps) == 1 else f"{ps[0]}–{ps[-1]}"
+
+
+def _attend_note(cls, attend):
+    """Roster note for a student who attends only part of a class ("" when they attend all of it)."""
+    if not attend:
+        return ""
+    ps = _periods(cls.start_session, cls.duration, attend)
+    full = set(range(cls.start_session, cls.start_session + cls.duration))
+    if ps == full:
+        return ""
+    return f"Chỉ học tiết {_fmt_periods(ps)} (học tách tiết, lớp học tiết {_fmt_periods(full)})"
+
+
+def _split_options(x, y):
+    """Ways two overlapping classes of one student can share the clashing periods: every clashing period goes to exactly
+    one class, each class keeps at least one period and stays contiguous (no gaps). x / y: rows with start_session,
+    duration and (optional) attend_periods. Returns [{"x": [...], "y": [...]}]."""
+    X = _periods(x.start_session, x.duration, getattr(x, "attend_periods", None))
+    Y = _periods(y.start_session, y.duration, getattr(y, "attend_periods", None))
+    both = sorted(X & Y)
+    out = []
+    for mask in range(1 << len(both)):
+        xs, ys = set(X), set(Y)
+        for i, p in enumerate(both):
+            if mask >> i & 1:
+                ys.discard(p)        # period goes to x
+            else:
+                xs.discard(p)        # period goes to y
+        if _contiguous(xs) and _contiguous(ys):
+            out.append({"x": sorted(xs), "y": sorted(ys)})
+    return out
+
+
 def _time_conflict(student_id, new_class):
-    """Return the conflicting class row if any, else None."""
+    """Return the conflicting class row if any, else None. A class the student only attends partly (split) clashes
+    only on the periods they really attend."""
     with engine.connect() as conn:
         enrolled = conn.execute(
-            select(classes).join(
+            select(classes, enrollments.c.attend_periods.label("attend_periods")).join(
                 enrollments, classes.c.id == enrollments.c.class_id
             ).where(enrollments.c.student_id == student_id)
         ).fetchall()
@@ -1010,7 +1063,7 @@ def _time_conflict(student_id, new_class):
     new_day = int(new_class["day_of_week"])
     new_session = new_class["session_type"]
     new_start = int(new_class["start_session"])
-    new_end = new_start + int(new_class["duration"]) - 1
+    new_set = set(range(new_start, new_start + int(new_class["duration"])))
 
     new_id = new_class["id"] if "id" in new_class.keys() else None
     for c in enrolled:
@@ -1020,10 +1073,7 @@ def _time_conflict(student_id, new_class):
             continue
         if c.session_type != new_session:
             continue
-        c_start = int(c.start_session)
-        c_end = c_start + int(c.duration) - 1
-        # Overlap check
-        if new_start <= c_end and c_start <= new_end:
+        if _periods(c.start_session, c.duration, c.attend_periods) & new_set:
             return c
     return None
 
@@ -2026,7 +2076,7 @@ def teacher_class_students(class_id):
             return jsonify(ok=False, error="Không tìm thấy lớp.")
 
         enrolled = conn.execute(
-            select(students, enrollments.c.enrolled_at)
+            select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at)
             .join(enrollments, students.c.id == enrollments.c.student_id)
             .where(enrollments.c.class_id == class_id)
             .order_by(students.c.full_name)
@@ -2040,6 +2090,7 @@ def teacher_class_students(class_id):
             "grade": s.grade,
             "gender": s.gender or "",
             "enrolled_at": s.enrolled_at,
+            "attend_note": _attend_note(cls, s.attend_periods),
         }
         for s in enrolled
     ])
@@ -2061,7 +2112,7 @@ def teacher_class_students_export(class_id):
             select(teachers).where(teachers.c.id == teacher_id)
         ).fetchone()
         enrolled = conn.execute(
-            select(students, enrollments.c.enrolled_at)
+            select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at)
             .join(enrollments, students.c.id == enrollments.c.student_id)
             .where(enrollments.c.class_id == class_id)
             .order_by(students.c.class_name, students.c.full_name)
@@ -2086,7 +2137,7 @@ def admin_class_students(class_id):
             return jsonify(ok=False, error="Không tìm thấy lớp.")
         teacher = conn.execute(select(teachers).where(teachers.c.id == cls.teacher_id)).fetchone() if cls.teacher_id else None
         enrolled = conn.execute(
-            select(students, enrollments.c.enrolled_at)
+            select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at)
             .join(enrollments, students.c.id == enrollments.c.student_id)
             .where(enrollments.c.class_id == class_id)
             .order_by(students.c.class_name, students.c.full_name)
@@ -2110,6 +2161,7 @@ def admin_class_students(class_id):
             "class_name": s.class_name or "",
             "gender": s.gender or "",
             "enrolled_at": s.enrolled_at,
+            "attend_note": _attend_note(cls, s.attend_periods),
         } for s in enrolled])
 
 
@@ -2123,7 +2175,7 @@ def admin_class_students_export(class_id):
             return "Không tìm thấy lớp.", 404
         teacher_row = conn.execute(select(teachers).where(teachers.c.id == cls.teacher_id)).fetchone() if cls.teacher_id else None
         enrolled = conn.execute(
-            select(students, enrollments.c.enrolled_at)
+            select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at)
             .join(enrollments, students.c.id == enrollments.c.student_id)
             .where(enrollments.c.class_id == class_id)
             .order_by(students.c.class_name, students.c.full_name)
@@ -2166,7 +2218,7 @@ def op_class_students_page(class_id):
             return "Không tìm thấy lớp.", 404
         teacher = conn.execute(select(teachers).where(teachers.c.id == cls.teacher_id)).fetchone() if cls.teacher_id else None
         enrolled = conn.execute(
-            select(students, enrollments.c.enrolled_at)
+            select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at)
             .join(enrollments, students.c.id == enrollments.c.student_id)
             .where(enrollments.c.class_id == class_id)
             .order_by(students.c.class_name, students.c.full_name)
@@ -2174,6 +2226,7 @@ def op_class_students_page(class_id):
     return render_template("admin/op_class_students.html", cls=cls, class_id=class_id,
                            teacher_name=_name_fmt(teacher.full_name) if teacher else "",
                            student_list=enrolled,
+                           attend_notes={s.id: _attend_note(cls, s.attend_periods) for s in enrolled},
                            can_export=_op_has_perm("student_export"),   # view is already required above
                            can_delete=_op_has_perm("delete_students"))
 
@@ -2266,18 +2319,24 @@ def student_dashboard():
             enrollment_counts[c.id] = cnt
 
         my_enrollments = conn.execute(
-            select(enrollments.c.class_id).where(enrollments.c.student_id == student_id)
+            select(enrollments.c.class_id, enrollments.c.attend_periods).where(enrollments.c.student_id == student_id)
         ).fetchall()
         my_class_ids = {row.class_id for row in my_enrollments}
+        my_attend = {row.class_id: row.attend_periods for row in my_enrollments}
 
         student_schedule = {}
+        my_attend_notes = {}
         for c in published_classes:
             if c.id in my_class_ids:
-                for i in range(c.duration):
-                    tiet = c.start_session + i
+                eff = sorted(_periods(c.start_session, c.duration, my_attend.get(c.id)))   # split attendance: only these periods
+                partial = len(eff) < c.duration
+                if partial:
+                    my_attend_notes[c.id] = f"Chỉ học tiết {_fmt_periods(eff)} (học tách tiết)"
+                for i, tiet in enumerate(eff):
                     key = f"{c.day_of_week}_{c.session_type}_{tiet}"
                     if i == 0:
-                        student_schedule[key] = {"status": "start", "cls": c, "rowspan": c.duration}
+                        student_schedule[key] = {"status": "start", "cls": c, "rowspan": len(eff), "partial": partial,
+                                                 "note": my_attend_notes.get(c.id, ""), "short": f"T{_fmt_periods(eff)}"}
                     else:
                         student_schedule[key] = {"status": "blocked"}
 
@@ -2375,6 +2434,7 @@ def student_dashboard():
         enrollment_counts=enrollment_counts,
         my_class_ids=my_class_ids,
         student_schedule=student_schedule,
+        my_attend_notes=my_attend_notes,
         student_reg_open=student_reg_open,
         supplement_reg_open=supplement_reg_open,
         propose_only=propose_only,
@@ -2589,18 +2649,20 @@ def student_export_schedule():
     with engine.connect() as conn:
         st = conn.execute(select(students).where(students.c.id == student_id)).fetchone()
         enrolled = conn.execute(
-            select(classes, teachers.c.full_name.label("teacher_name"), teachers.c.subject_group)
+            select(classes, enrollments.c.attend_periods, teachers.c.full_name.label("teacher_name"), teachers.c.subject_group)
             .join(teachers, classes.c.teacher_id == teachers.c.id)
             .join(enrollments, classes.c.id == enrollments.c.class_id)
             .where(enrollments.c.student_id == student_id)
             .order_by(classes.c.day_of_week, classes.c.session_type, classes.c.start_session)
         ).fetchall()
 
-    slots = [{'day': c.day_of_week, 'session': c.session_type, 'start': c.start_session,
-               'duration': c.duration or 1,
-               'line1': (c.subject or c.subject_group or '—') + (f"\nChuyên đề: {c.chuyen_de}" if c.chuyen_de else ''),
-               'line2': _name_fmt(c.teacher_name), 'line3': ''}
-             for c in enrolled]
+    def _stu_slot(c):
+        eff = sorted(_periods(c.start_session, c.duration or 1, c.attend_periods))
+        return {'day': c.day_of_week, 'session': c.session_type, 'start': eff[0], 'duration': len(eff),
+                'line1': (c.subject or c.subject_group or '—') + (f"\nChuyên đề: {c.chuyen_de}" if c.chuyen_de else ''),
+                'line2': _name_fmt(c.teacher_name),
+                'line3': f"Chỉ học tiết {_fmt_periods(eff)} (học tách tiết)" if len(eff) < (c.duration or 1) else ''}
+    slots = [_stu_slot(c) for c in enrolled]
     title    = "THỜI KHOÁ BIỂU"
     subtitle = f"{_name_fmt(st.full_name)} — Lớp {st.class_name}"
     slug     = st.cccd
@@ -4730,7 +4792,7 @@ def api_gvcn_class_candidates(class_id):
         sids = [x.id for x in studs] or [0]
         sched = conn.execute(
             select(enrollments.c.student_id, enrollments.c.class_id, enrollments.c.confirm_status,
-                   enrollments.c.proposed_by_teacher_id,
+                   enrollments.c.proposed_by_teacher_id, enrollments.c.attend_periods,
                    classes.c.subject, classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
                    classes.c.duration, teachers.c.subject_group)
             .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id)
@@ -4752,7 +4814,7 @@ def api_gvcn_class_candidates(class_id):
                 mine = state == "pending" and r.proposed_by_teacher_id == t.id
                 break
             if (r.day_of_week == cls.day_of_week and r.session_type == cls.session_type
-                    and r.start_session <= new_end and new_start <= r.start_session + r.duration - 1):
+                    and _periods(r.start_session, r.duration, r.attend_periods) & set(range(new_start, new_end + 1))):
                 state = "conflict"
                 detail = f"{r.subject or r.subject_group or 'Lớp khác'} · {day_name(r.day_of_week)} " \
                          f"{'Sáng' if r.session_type == 'morning' else 'Chiều'}, tiết {r.start_session}" \
@@ -5815,13 +5877,14 @@ def _reschedule_analysis(conn, cls, new):
     # 1) Học sinh trùng giờ → cảnh báo, giữ nguyên
     clash = {}
     for i in range(0, len(sids), 500):
-        for r in conn.execute(select(enrollments.c.student_id, classes.c.id.label("cid"), classes.c.subject, classes.c.chuyen_de,
-                                     classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
+        for r in conn.execute(select(enrollments.c.student_id, enrollments.c.attend_periods, classes.c.id.label("cid"), classes.c.subject,
+                                     classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
                                      classes.c.duration)
                               .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id))
                               .where(and_(enrollments.c.student_id.in_(sids[i:i + 500]), classes.c.id != cls.id,
                                           _slot_overlap(new["day"], new["session"], new["start"], end)))).fetchall():
-            clash.setdefault(r.student_id, []).append(r)
+            if _periods(r.start_session, r.duration, r.attend_periods) & set(range(new["start"], end + 1)):
+                clash.setdefault(r.student_id, []).append(r)
     if clash:
         items = []
         for sid in sorted(clash, key=lambda x: (name_of[x].class_name or "", _fold(name_of[x].full_name))):
@@ -5833,6 +5896,15 @@ def _reschedule_analysis(conn, cls, new):
                     "detail": f"Các em đã đăng ký lớp khác trùng với {new_txt}.",
                     "items": items,
                     "resolution": "Giữ nguyên học sinh trong lớp. Các em sẽ hiện ở tab “Học sinh trùng giờ” (Giai đoạn 3) để quản trị viên xử lý từng trường hợp."})
+
+    # 1b) Học sinh đang học tách tiết lớp này → trở về học đủ tiết
+    nsplit = conn.execute(select(func.count()).where(and_(enrollments.c.class_id == cls.id,
+                                                           enrollments.c.attend_periods.isnot(None)))).scalar() or 0
+    if nsplit:
+        out.append({"code": "split", "level": "warn", "title": f"{nsplit} học sinh đang học tách tiết lớp này",
+                    "detail": "Các em được cho học một phần số tiết của lớp này để tránh trùng giờ.",
+                    "items": [],
+                    "resolution": "Khi đổi giờ, quyền học tách tiết của lớp này bị xoá (học đủ tiết). Nếu sau đó trùng giờ, các em sẽ hiện lại ở tab “Học sinh trùng giờ” để xử lý lại."})
 
     # 4) Khung giờ ngoài quy định của môn
     teacher_group = teacher.subject_group if teacher is not None and teacher.cccd != _UNASSIGNED_CCCD else None
@@ -5928,7 +6000,7 @@ def admin_class_reschedule(class_id):
         if res["room_removed"]:
             detail += f"; gỡ phòng {cls.location}"
         if warn_codes:
-            detail += " (cảnh báo: " + ", ".join({"room": "phòng", "student": "học sinh trùng giờ", "slot_rule": "ngoài khung môn", "data": "dữ liệu đã đăng ký"}[c] for c in warn_codes) + ")"
+            detail += " (cảnh báo: " + ", ".join({"room": "phòng", "student": "học sinh trùng giờ", "slot_rule": "ngoài khung môn", "data": "dữ liệu đã đăng ký", "split": "học sinh học tách tiết"}[c] for c in warn_codes) + ")"
         _log_admin_action(conn, "reschedule_class", detail, class_id=class_id)
         teacher = conn.execute(select(teachers).where(teachers.c.id == cls.teacher_id)).fetchone() if cls.teacher_id else None
         if teacher is not None and teacher.cccd != _UNASSIGNED_CCCD:
@@ -5936,6 +6008,8 @@ def admin_class_reschedule(class_id):
                                          duration=new["dur"], grade=cls.grade, subject=cls.subject))()
             conn.execute(insert(teacher_class_log).values(teacher_id=teacher.id, class_id=class_id, action="M",
                                                           slot=_cls_slot(new_row), ts=ts))
+        conn.execute(update(enrollments).where(and_(enrollments.c.class_id == class_id, enrollments.c.attend_periods.isnot(None)))
+                     .values(attend_periods=None))
         if res["members"]:
             note = f"admin: {res['old_txt']} → {res['new_txt']}"
             conn.execute(insert(student_enroll_log), [
@@ -6644,6 +6718,7 @@ def api_teacher_student_schedule(student_id):
                 classes.c.start_session, classes.c.duration, classes.c.subject, classes.c.chuyen_de, classes.c.location,
                 teachers.c.full_name.label("teacher_name"), teachers.c.subject_group,
                 enrollments.c.enrolled_at,
+                enrollments.c.attend_periods,
             )
             .join(enrollments, classes.c.id == enrollments.c.class_id)
             .join(teachers, classes.c.teacher_id == teachers.c.id)
@@ -8301,7 +8376,7 @@ def admin_enrollment_export():
             tiet_str = f"Tiết {cls.start_session}" if tiet_end == cls.start_session else f"Tiết {cls.start_session}–{tiet_end}"
 
             enrolled_students = conn.execute(
-                select(students, enrollments.c.enrolled_at)
+                select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at)
                 .join(enrollments, students.c.id == enrollments.c.student_id)
                 .where(enrollments.c.class_id == cls.id)
                 .order_by(students.c.class_name, students.c.full_name)
@@ -8553,6 +8628,8 @@ def api_admin_student_schedule(student_id):
             "session_label": "Sáng" if e.session_type == "morning" else "Chiều",
             "start_session": e.start_session,
             "end_session": e.start_session + e.duration - 1,
+            "attend": sorted(_periods(e.start_session, e.duration, e.attend_periods)),
+            "partial": bool(e.attend_periods),
             "location": e.location or "—",
             "enrolled_at": e.enrolled_at,
         })
@@ -8765,8 +8842,9 @@ def admin_adjustment_confirmations_export():
 @admin_required
 def admin_enrollment_students(class_id):
     with engine.connect() as conn:
+        cls = conn.execute(select(classes).where(classes.c.id == class_id)).fetchone()
         enrolled = conn.execute(
-            select(students, enrollments.c.enrolled_at, enrollments.c.id.label("enrollment_id"),
+            select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at, enrollments.c.id.label("enrollment_id"),
                    enrollments.c.confirm_status, enrollments.c.confirm_at,
                    enrollments.c.proposed_by_teacher_id, _gv.c.full_name.label("proposer_name"))
             .select_from(students.join(enrollments, students.c.id == enrollments.c.student_id)
@@ -8788,6 +8866,7 @@ def admin_enrollment_students(class_id):
             "confirm_at": s.confirm_at,
             "note": "Đề xuất bởi GVCN" if s.proposed_by_teacher_id else "",
             "proposer_name": _name_fmt(s.proposer_name) if s.proposer_name else "",
+            "attend_note": _attend_note(cls, s.attend_periods) if cls else "",
             "last_seen_at": s.last_seen_at if hasattr(s, "last_seen_at") else None,
         }
         for s in enrolled
@@ -8892,10 +8971,13 @@ def admin_class_add_student(class_id):
 
 
 def _overlap_pairs(rows, current_class_id=None):
-    """Every pair of one student's classes that share a day/session and overlap in periods."""
+    """Every pair of one student's classes that share a day/session and overlap in the periods actually attended."""
     def brief(r):
+        att = getattr(r, "attend_periods", None)
+        eff = _periods(r.start_session, r.duration, att)
         return {"class_id": r.class_id, "subject": r.subject or r.subject_group or "—", "chuyen_de": r.chuyen_de or "",
-                "start_session": r.start_session, "end_session": r.start_session + r.duration - 1,
+                "start_session": min(eff), "end_session": max(eff),
+                "partial": eff != set(range(r.start_session, r.start_session + r.duration)),
                 "current": r.class_id == current_class_id}
     pairs = []
     for i in range(len(rows)):
@@ -8904,11 +8986,11 @@ def _overlap_pairs(rows, current_class_id=None):
             if x.class_id == y.class_id:      # same class twice is a duplicate record, not a time clash
                 continue
             if (x.day_of_week == y.day_of_week and x.session_type == y.session_type
-                    and x.start_session <= y.start_session + y.duration - 1
-                    and y.start_session <= x.start_session + x.duration - 1):
+                    and _periods(x.start_session, x.duration, getattr(x, "attend_periods", None))
+                    & _periods(y.start_session, y.duration, getattr(y, "attend_periods", None))):
                 pairs.append({"day_label": day_name(x.day_of_week),
                               "session_label": "Sáng" if x.session_type == "morning" else "Chiều",
-                              "a": brief(x), "b": brief(y)})
+                              "a": brief(x), "b": brief(y), "can_split": bool(_split_options(x, y))})
     return pairs
 
 
@@ -8916,8 +8998,8 @@ def _all_time_conflicts():
     """Every student whose registered classes overlap in time (grade, class, name order)."""
     with engine.connect() as conn:
         sched = conn.execute(
-            select(enrollments.c.student_id, classes.c.id.label("class_id"), classes.c.subject, classes.c.chuyen_de,
-                   classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
+            select(enrollments.c.student_id, enrollments.c.attend_periods, classes.c.id.label("class_id"), classes.c.subject,
+                   classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
                    classes.c.duration, teachers.c.subject_group)
             .join(classes, classes.c.id == enrollments.c.class_id)
             .outerjoin(teachers, teachers.c.id == classes.c.teacher_id)
@@ -8944,11 +9026,149 @@ def _all_time_conflicts():
     return result
 
 
+def _split_ctx(conn, student_id, class_a, class_b):
+    """Both enrollments of one student for a pair of clashing classes. Returns (a, b, error)."""
+    if class_a == class_b:
+        return None, None, "Hai lớp phải khác nhau."
+    rows = {r.class_id: r for r in conn.execute(
+        select(enrollments.c.id.label("enr_id"), enrollments.c.attend_periods, classes.c.id.label("class_id"),
+               classes.c.subject, classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type,
+               classes.c.start_session, classes.c.duration, classes.c.grade, teachers.c.subject_group)
+        .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id)
+                     .outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+        .where(and_(enrollments.c.student_id == student_id, enrollments.c.class_id.in_((class_a, class_b))))).fetchall()}
+    a, b = rows.get(class_a), rows.get(class_b)
+    if not a or not b:
+        return None, None, "Học sinh không đăng ký đủ hai lớp này."
+    if a.day_of_week != b.day_of_week or a.session_type != b.session_type:
+        return None, None, "Hai lớp không cùng buổi học."
+    if not (_periods(a.start_session, a.duration, a.attend_periods) & _periods(b.start_session, b.duration, b.attend_periods)):
+        return None, None, "Hai lớp hiện không trùng tiết (có thể đã được xử lý)."
+    return a, b, None
+
+
+def _split_label(r, ps):
+    return f"{r.subject or r.subject_group or 'Lớp'}{(' (CĐ: ' + r.chuyen_de + ')') if r.chuyen_de else ''} · tiết {_fmt_periods(ps)}"
+
+
+@app.route("/admin/adjustment/split/options", methods=["POST"])
+@admin_required
+def admin_split_options():
+    """Bước 1: liệt kê các phương án chia tiết cho một cặp lớp trùng của học sinh."""
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        sid, ca, cb = int(data.get("student_id")), int(data.get("class_a")), int(data.get("class_b"))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="Thiếu thông tin.")
+    with engine.connect() as conn:
+        st = conn.execute(select(students).where(students.c.id == sid)).fetchone()
+        a, b, err = _split_ctx(conn, sid, ca, cb)
+    if not st:
+        return jsonify(ok=False, error="Không tìm thấy học sinh.")
+    if err:
+        return jsonify(ok=False, error=err)
+    opts = _split_options(a, b)
+    base = lambda r: {"class_id": r.class_id, "subject": r.subject or r.subject_group or "—", "chuyen_de": r.chuyen_de or "",
+                      "start_session": r.start_session, "end_session": r.start_session + r.duration - 1,
+                      "attend": sorted(_periods(r.start_session, r.duration, r.attend_periods))}
+    return jsonify(ok=True, student={"id": st.id, "full_name": _name_fmt(st.full_name), "class_name": st.class_name or ""},
+                   day_label=day_name(a.day_of_week), session_label="Sáng" if a.session_type == "morning" else "Chiều",
+                   a=base(a), b=base(b),
+                   options=[{"a": o["x"], "b": o["y"], "a_label": _split_label(a, o["x"]), "b_label": _split_label(b, o["y"])} for o in opts],
+                   reason=None if opts else "Không có cách chia nào hợp lệ: chia tiết sẽ làm một lớp mất hết tiết hoặc bị đứt đoạn. "
+                                            "Hãy huỷ một trong hai lớp.")
+
+
+@app.route("/admin/adjustment/split/apply", methods=["POST"])
+@admin_required
+def admin_split_apply():
+    """Bước 2: xác nhận một phương án. Server tính lại các phương án hợp lệ và chỉ chấp nhận phương án nằm trong đó."""
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        sid, ca, cb = int(data.get("student_id")), int(data.get("class_a")), int(data.get("class_b"))
+        pa = sorted({int(x) for x in data.get("a_periods") or []})
+        pb = sorted({int(x) for x in data.get("b_periods") or []})
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="Dữ liệu không hợp lệ.")
+    with engine.begin() as conn:
+        a, b, err = _split_ctx(conn, sid, ca, cb)
+        if err:
+            return jsonify(ok=False, error=err)
+        if not any(o["x"] == pa and o["y"] == pb for o in _split_options(a, b)):
+            return jsonify(ok=False, error="Phương án không hợp lệ (lớp mất hết tiết, bị đứt đoạn hoặc đã thay đổi). Hãy tải lại và chọn lại.")
+        ts = now_vn()
+        for r, ps, other, ops in ((a, pa, b, pb), (b, pb, a, pa)):
+            full = set(range(r.start_session, r.start_session + r.duration))
+            conn.execute(update(enrollments).where(enrollments.c.id == r.enr_id)
+                         .values(attend_periods=None if set(ps) == full else ",".join(map(str, ps))))
+            conn.execute(insert(student_enroll_log).values(
+                student_id=sid, class_id=r.class_id, action="S", ts=ts,
+                note=f"admin: học tiết {_fmt_periods(ps)} (nhường tiết {_fmt_periods(ops)} cho {other.subject or other.subject_group or 'lớp kia'})"))
+        _log_admin_action(conn, "split_attendance",
+                          f"HS #{sid}: {a.subject or ''} (#{a.class_id}) tiết {_fmt_periods(pa)} · {b.subject or ''} (#{b.class_id}) tiết {_fmt_periods(pb)}",
+                          class_id=a.class_id)
+    _counts_cache_invalidate()
+    _bump(event_type="class_update", grade=a.grade)
+    return jsonify(ok=True)
+
+
+@app.route("/admin/adjustment/split/revoke", methods=["POST"])
+@admin_required
+def admin_split_revoke():
+    """Huỷ cho phép học tách tiết: các lớp tách tiết của học sinh trong cùng buổi quay về học đủ tiết."""
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        sid, cid = int(data.get("student_id")), int(data.get("class_id"))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="Thiếu thông tin.")
+    with engine.begin() as conn:
+        me = conn.execute(select(classes.c.day_of_week, classes.c.session_type, classes.c.grade)
+                          .select_from(classes.join(enrollments, enrollments.c.class_id == classes.c.id))
+                          .where(and_(enrollments.c.student_id == sid, classes.c.id == cid,
+                                      enrollments.c.attend_periods.isnot(None)))).fetchone()
+        if not me:
+            return jsonify(ok=False, error="Học sinh không còn học tách tiết lớp này.")
+        rows = conn.execute(select(enrollments.c.id, classes.c.id.label("cid"), classes.c.subject)
+                            .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id))
+                            .where(and_(enrollments.c.student_id == sid, enrollments.c.attend_periods.isnot(None),
+                                        classes.c.day_of_week == me.day_of_week, classes.c.session_type == me.session_type))).fetchall()
+        ts = now_vn()
+        for r in rows:
+            conn.execute(update(enrollments).where(enrollments.c.id == r.id).values(attend_periods=None))
+            conn.execute(insert(student_enroll_log).values(student_id=sid, class_id=r.cid, action="S", ts=ts,
+                                                           note="admin: huỷ học tách tiết (học đủ tiết)"))
+        _log_admin_action(conn, "split_attendance", f"HS #{sid}: huỷ học tách tiết {len(rows)} lớp", class_id=cid)
+    _counts_cache_invalidate()
+    _bump(event_type="class_update", grade=me.grade)
+    return jsonify(ok=True, reverted=len(rows))
+
+
+def _split_students():
+    """Students currently attending some classes only in part."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(students.c.id.label("student_id"), students.c.full_name, students.c.class_name, students.c.grade,
+                   enrollments.c.attend_periods, classes.c.id.label("class_id"), classes.c.subject, classes.c.chuyen_de,
+                   classes.c.day_of_week, classes.c.session_type, classes.c.start_session, classes.c.duration)
+            .select_from(enrollments.join(students, students.c.id == enrollments.c.student_id)
+                         .join(classes, classes.c.id == enrollments.c.class_id))
+            .where(enrollments.c.attend_periods.isnot(None))).fetchall()
+    out = {}
+    for r in rows:
+        eff = _periods(r.start_session, r.duration, r.attend_periods)
+        o = out.setdefault(r.student_id, {"student_id": r.student_id, "full_name": _name_fmt(r.full_name),
+                                          "class_name": r.class_name or "", "grade": r.grade, "classes": []})
+        o["classes"].append({"class_id": r.class_id, "subject": r.subject or "—", "chuyen_de": r.chuyen_de or "",
+                             "day_label": day_name(r.day_of_week), "session_label": "Sáng" if r.session_type == "morning" else "Chiều",
+                             "full": f"{r.start_session}–{r.start_session + r.duration - 1}", "attend": _fmt_periods(eff)})
+    return sorted(out.values(), key=lambda x: (x["grade"] or 0, x["class_name"], _fold(x["full_name"])))
+
+
 @app.route("/admin/adjustment/time-conflicts")
 @admin_required
 def admin_all_time_conflicts():
     """Overview for GĐ3: every student whose registered classes overlap in time."""
-    return jsonify(ok=True, conflict_students=_all_time_conflicts())
+    return jsonify(ok=True, conflict_students=_all_time_conflicts(), split_students=_split_students())
 
 
 @app.route("/admin/adjustment/time-conflicts/export")
@@ -8991,8 +9211,8 @@ def admin_class_time_conflicts(class_id):
         sched = []
         for i in range(0, len(sid_list), 500):
             sched += conn.execute(
-                select(enrollments.c.student_id, classes.c.id.label("class_id"), classes.c.subject, classes.c.chuyen_de,
-                       classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
+                select(enrollments.c.student_id, enrollments.c.attend_periods, classes.c.id.label("class_id"), classes.c.subject,
+                       classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
                        classes.c.duration, teachers.c.subject_group)
                 .join(classes, classes.c.id == enrollments.c.class_id)
                 .outerjoin(teachers, teachers.c.id == classes.c.teacher_id)
@@ -9002,24 +9222,10 @@ def admin_class_time_conflicts(class_id):
     for r in sched:
         per_student.setdefault(r.student_id, []).append(r)
 
-    def brief(r):
-        return {"class_id": r.class_id, "subject": r.subject or r.subject_group or "—", "chuyen_de": r.chuyen_de or "",
-                "start_session": r.start_session, "end_session": r.start_session + r.duration - 1,
-                "current": r.class_id == class_id}
-
     member_map = {m.id: m for m in members}
     result = []
     for sid, rows in per_student.items():
-        pairs = []
-        for i in range(len(rows)):
-            for j in range(i + 1, len(rows)):
-                x, y = rows[i], rows[j]
-                if (x.day_of_week == y.day_of_week and x.session_type == y.session_type
-                        and x.start_session <= y.start_session + y.duration - 1
-                        and y.start_session <= x.start_session + x.duration - 1):
-                    pairs.append({"day_label": day_name(x.day_of_week),
-                                  "session_label": "Sáng" if x.session_type == "morning" else "Chiều",
-                                  "a": brief(x), "b": brief(y)})
+        pairs = _overlap_pairs(rows, class_id)
         if pairs:
             m = member_map[sid]
             result.append({"student_id": sid, "full_name": _name_fmt(m.full_name),
@@ -9118,7 +9324,7 @@ def admin_class_add_students_upload(class_id):
 
 _ACTION_LABEL = {'A': 'Phân công', 'U': 'Gỡ bỏ (đổi GV)', 'C': 'Tạo lớp', 'D': 'Xóa lớp', 'M': 'Đổi giờ lớp'}
 _ENROLL_LABEL = {'A': 'Đăng ký', 'D': 'Hủy đăng ký', 'Y': 'Xác nhận tham gia', 'N': 'Từ chối tham gia',
-                 'W': 'GVCN thu hồi đề xuất', 'T': 'Lớp đổi giờ'}
+                 'W': 'GVCN thu hồi đề xuất', 'T': 'Lớp đổi giờ', 'S': 'Học tách tiết'}
 
 def _decode_slot(slot: str) -> str:
     """Decode compact slot 'T3S1x2' → 'T3 Sáng T1–2' (ignores extended pipe fields)"""
@@ -9372,7 +9578,7 @@ def _log_actor_key(action, note):
     note = note or ""
     if action in ("Y", "N"):
         return "student"
-    if action == "T":
+    if action in ("T", "S"):
         return "admin"
     if action == "W" or note.startswith("gvcn:"):
         return "gvcn"
@@ -9397,7 +9603,7 @@ def _log_actor_sql(L):
     n = func.coalesce(L.c.note, "")
     return case(
         (L.c.action.in_(("Y", "N")), "student"),
-        (L.c.action == "T", "admin"),
+        (L.c.action.in_(("T", "S")), "admin"),
         (or_(L.c.action == "W", n.like("gvcn:%")), "gvcn"),
         (n.like("op:%"), "op"),
         (n.in_(("admin", "admin-reset")), "admin"),
@@ -9465,7 +9671,7 @@ def admin_student_logs():
             "student": _name_fmt(r.student_name), "grade": r.student_grade, "sclass": r.student_class,
             "action": r.action, "action_label": _ENROLL_LABEL.get(r.action, r.action),
             "actor": _log_actor(r.action, r.note),
-            "detail": (r.note or "").split(":", 1)[-1].strip() if r.action == "T" else "",
+            "detail": (r.note or "").split(":", 1)[-1].strip() if r.action in ("T", "S") else "",
             "subject": (r.subject or r.subject_group or "—") if (r.subject or r.subject_group or has_cls) else "(lớp đã xoá)",
             "chuyen_de": r.chuyen_de,
             "teacher": _name_fmt(r.teacher_name) if r.teacher_name else "",
@@ -9589,7 +9795,7 @@ def admin_class_export_students(class_id):
             return "Không tìm thấy lớp", 404
         teacher_row = conn.execute(select(teachers).where(teachers.c.id == cls.teacher_id)).fetchone()
         enrolled = conn.execute(
-            select(students, enrollments.c.enrolled_at, enrollments.c.id.label("enrollment_id"))
+            select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at, enrollments.c.id.label("enrollment_id"))
             .join(enrollments, students.c.id == enrollments.c.student_id)
             .where(enrollments.c.class_id == class_id)
             .order_by(students.c.class_name, students.c.full_name)
@@ -9617,7 +9823,7 @@ def admin_manage_classes_export_all():
         enrolled_map = {}
         for r in rows:
             enrolled_map[r.id] = conn.execute(
-                select(students, enrollments.c.enrolled_at, enrollments.c.id.label("enrollment_id"))
+                select(students, enrollments.c.attend_periods, enrollments.c.enrolled_at, enrollments.c.id.label("enrollment_id"))
                 .join(enrollments, students.c.id == enrollments.c.student_id)
                 .where(enrollments.c.class_id == r.id)
                 .order_by(students.c.class_name, students.c.full_name)

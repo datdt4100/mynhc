@@ -453,6 +453,11 @@
       </div>
       <div class="table-responsive-admin" id="conf-table-wrap"></div>
     </div>
+    <div class="section-card mt-3" id="split-card" style="display:none;">
+      <div class="section-card-header"><i class="bi bi-scissors"></i><span>Học sinh được học tách tiết</span>
+        <span id="split-count-badge" class="badge ms-1" style="background:#EDE9FE;color:#6D28D9;font-size:.72rem;font-weight:700;">0</span></div>
+      <div class="table-responsive-admin" id="split-wrap"></div>
+    </div>
   </div>
   {% endif %}
 
@@ -562,6 +567,22 @@
 <!-- ══════════════════════════════════════════
      MODAL: Xem học sinh của lớp
 ══════════════════════════════════════════ -->
+<div class="modal fade" id="modalSplit" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:16px; overflow:hidden;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#5B21B6,#8B5CF6); border:none;">
+        <h5 class="modal-title fw-bold text-white"><i class="bi bi-scissors me-2"></i>Học tách tiết</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="split-body"></div>
+      <div class="modal-footer" id="split-footer" style="border-top:1px solid #E2E8F0;">
+        <button class="btn btn-sm btn-outline-secondary" style="border-radius:8px;" data-bs-dismiss="modal">Huỷ bỏ</button>
+        <button class="btn btn-sm fw-semibold text-white" id="splitApplyBtn" style="background:#7C3AED;border-radius:8px;" disabled onclick="applySplit()"><i class="bi bi-check2-circle me-1"></i>Xác nhận phương án</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal fade" id="modalStudents" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
     <div class="modal-content" style="border-radius:16px; overflow:hidden;">
@@ -1239,7 +1260,7 @@ function viewStudents(classId) {
         <div style="overflow:auto;max-height:420px;"><table class="sched-table">
         <thead><tr><th style="width:38px;">STT</th><th>Họ tên</th><th>Mã đăng nhập</th><th>Khối</th><th>Lớp</th><th>Truy cập gần nhất</th>${showConf ? '<th>Xác nhận</th><th>Ghi chú</th>' : ''}<th style="width:44px;"></th></tr></thead><tbody>`;
       data.students.forEach((s, i) => {
-        html += `<tr><td style="color:#94A3B8;">${i+1}</td><td class="fw-semibold" style="white-space:nowrap;">${s.full_name}</td><td><code style="font-size:.75rem;">${s.cccd}</code></td><td>${s.grade??'—'}</td><td>${s.class_name??'—'}</td><td style="font-size:.75rem;color:#64748B;white-space:nowrap;">${s.last_seen_at ? s.last_seen_at.slice(0,19) : '—'}</td>
+        html += `<tr><td style="color:#94A3B8;">${i+1}</td><td class="fw-semibold" style="white-space:nowrap;">${s.full_name}${s.attend_note ? `<div><span style="font-size:.66rem;background:#EDE9FE;color:#6D28D9;border-radius:6px;padding:1px 7px;font-weight:600;">✂ ${_esc(s.attend_note)}</span></div>` : ''}</td><td><code style="font-size:.75rem;">${s.cccd}</code></td><td>${s.grade??'—'}</td><td>${s.class_name??'—'}</td><td style="font-size:.75rem;color:#64748B;white-space:nowrap;">${s.last_seen_at ? s.last_seen_at.slice(0,19) : '—'}</td>
           ${showConf ? `<td style="white-space:nowrap;">${s.confirm_status ? confBadge(s.confirm_status, s.confirm_at) : '<span class="text-muted" style="font-size:.72rem;">—</span>'}</td>
           <td style="white-space:nowrap;">${s.note ? noteBadge(s.note, s.proposer_name) : ''}</td>` : ''}
           <td style="text-align:center;">
@@ -1293,8 +1314,8 @@ async function showStuConflict(studentId, ctx) {
     const clash = new Map();   // class_id -> subjects it overlaps with
     for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
       const a = items[i], c = items[j];
-      if (a.class_id !== c.class_id && a.day_of_week === c.day_of_week && a.session_type === c.session_type && a.start_session <= c.end_session && c.start_session <= a.end_session) {
-        const lbl = x => `${x.subject}${_cdTxt(x)} (tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''})`;
+      if (a.class_id !== c.class_id && a.day_of_week === c.day_of_week && a.session_type === c.session_type && a.attend.some(p => c.attend.includes(p))) {
+        const lbl = x => `${x.subject}${_cdTxt(x)} (tiết ${_fmtP(x.attend)})`;
         (clash.get(a.class_id) || clash.set(a.class_id, []).get(a.class_id)).push(lbl(c));
         (clash.get(c.class_id) || clash.set(c.class_id, []).get(c.class_id)).push(lbl(a));
       }
@@ -1311,7 +1332,7 @@ async function showStuConflict(studentId, ctx) {
         <td>${_esc(c.teacher)}</td>
         <td style="white-space:nowrap;">${_esc(c.day_label)}</td>
         <td><span class="badge ${c.session_type === 'morning' ? 'bg-warning text-dark' : 'bg-primary'}" style="font-size:.68rem;">${_esc(c.session_label)}</span></td>
-        <td style="${bad ? 'color:#B91C1C;font-weight:700;' : ''}">${c.start_session}${c.end_session > c.start_session ? '–' + c.end_session : ''}</td>
+        <td style="${bad ? 'color:#B91C1C;font-weight:700;' : ''}">${_fmtP(c.attend)}${c.partial ? `<div style="font-size:.64rem;font-weight:600;color:#7C3AED;white-space:nowrap;">học tách tiết (lớp ${c.start_session}–${c.end_session})</div>` : ''}</td>
         <td style="color:#64748B;">${_esc(c.location)}</td>
         <td style="text-align:center;">${bad ? `<button class="btn btn-sm fw-semibold" style="border:1.5px solid #EF4444;color:#DC2626;border-radius:8px;font-size:.72rem;white-space:nowrap;"
               data-eid="${c.enrollment_id}" data-cid="${c.class_id}" data-sid="${studentId}" data-subject="${_esc(c.subject + _cdTxt(c))}"
@@ -1320,8 +1341,7 @@ async function showStuConflict(studentId, ctx) {
     const nBad = clash.size;
     body.innerHTML = `
       <div class="px-3 pt-3 pb-2 d-flex align-items-center gap-2">
-        ${_confCtx === 'tab'
-          ? '<button class="btn btn-sm btn-outline-secondary" style="border-radius:8px;font-size:.78rem;" data-bs-dismiss="modal"><i class="bi bi-x-lg me-1"></i>Đóng</button>'
+        ${_confCtx === 'tab' ? ''
           : '<button class="btn btn-sm btn-outline-secondary" style="border-radius:8px;font-size:.78rem;" onclick="viewStudents(_stuClassId)"><i class="bi bi-arrow-left me-1"></i>Quay lại danh sách</button>'}
         <div class="ms-2" style="min-width:0;"><div class="fw-bold" style="font-size:.92rem;">${_esc(d.student.full_name)}</div>
           <div class="text-muted" style="font-size:.74rem;">Lớp ${_esc(d.student.class_name || '—')} · <code>${_esc(d.student.cccd)}</code></div></div>
@@ -2007,14 +2027,14 @@ setInterval(() => { if (!document.hidden) loadConfirmDash(); }, 15000);
 setTimeout(loadConfirmDash, 0);
 
 /* ── Tab "Học sinh trùng giờ" ── */
-let _confData = [];
+let _confData = [], _splitData = [];
 async function loadConflictTab(manual) {
   const wrap = document.getElementById('conf-table-wrap');
   if (manual) wrap.innerHTML = '<div class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>Đang kiểm tra...</div>';
   try {
     const d = await (await fetch('/admin/adjustment/time-conflicts')).json();
     if (!d.ok) throw new Error();
-    _confData = d.conflict_students;
+    _confData = d.conflict_students; _splitData = d.split_students || [];
   } catch {
     wrap.innerHTML = '<div class="alert alert-danger m-3">Không thể kiểm tra trùng giờ.</div>'; return;
   }
@@ -2036,24 +2056,99 @@ async function loadConflictTab(manual) {
   document.getElementById('conf-toolbar').style.display = n ? '' : 'none';
   renderConflictTable();
 }
+const _fmtP = ps => ps.length > 1 ? ps[0] + '–' + ps[ps.length - 1] : String(ps[0]);
 const _foldJs = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 function renderConflictTable() {
   const wrap = document.getElementById('conf-table-wrap');
+  renderSplitList();
   if (!_confData.length) { wrap.innerHTML = ''; return; }
   const tokens = _foldJs(document.getElementById('confSearch').value.trim()).split(/\s+/).filter(Boolean);
   const list = _confData.filter(s => { const hay = _foldJs(s.full_name + ' ' + s.class_name); return tokens.every(tk => hay.includes(tk)); });
   if (!list.length) { wrap.innerHTML = '<div class="text-center text-muted py-4" style="font-size:.85rem;"><i class="bi bi-search" style="font-size:1.3rem;display:block;margin-bottom:6px;"></i>Không tìm thấy học sinh</div>'; return; }
   const lbl = x => `${_esc(x.subject)}${_esc(_cdTxt(x))} tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''}`;
   wrap.innerHTML = `<table class="table admin-table mb-0"><thead><tr>
-      <th style="width:44px;">#</th><th>Họ và tên</th><th style="width:90px;">Lớp</th><th style="width:60px;">Khối</th><th>Các lớp bị trùng giờ</th><th style="width:130px;"></th></tr></thead><tbody>` +
+      <th style="width:44px;">#</th><th>Họ và tên</th><th style="width:90px;">Lớp</th><th style="width:60px;">Khối</th><th>Các lớp bị trùng giờ</th><th style="width:130px;">Thao tác</th></tr></thead><tbody>` +
     list.map((s, i) => `<tr>
       <td class="text-muted" style="font-size:.72rem;">${i + 1}</td>
       <td class="fw-semibold" style="font-size:.85rem;">${_esc(s.full_name)}</td>
       <td><span class="badge rounded-pill" style="background:#EFF6FF;color:#0369A1;font-size:.7rem;">${_esc(s.class_name || '—')}</span></td>
       <td>${s.grade ?? '—'}</td>
-      <td><div class="d-flex flex-wrap gap-1">${s.pairs.map(c => `<span style="background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;border-radius:6px;padding:1px 8px;font-size:.7rem;white-space:nowrap;"><i class="bi bi-exclamation-triangle-fill me-1" style="font-size:.62rem;"></i>${_esc(c.day_label)} ${_esc(c.session_label)}: ${lbl(c.a)} ↔ ${lbl(c.b)}</span>`).join('')}</div></td>
-      <td><button class="btn btn-sm fw-semibold" style="border:1.5px solid #F59E0B;color:#B45309;border-radius:8px;font-size:.74rem;white-space:nowrap;" onclick="showStuConflict(${s.student_id}, 'tab')"><i class="bi bi-eye me-1"></i>Xem chi tiết</button></td>
+      <td><div class="d-flex flex-column gap-1">${s.pairs.map(c => `<div><span style="background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;border-radius:6px;padding:1px 8px;font-size:.7rem;white-space:nowrap;"><i class="bi bi-exclamation-triangle-fill me-1" style="font-size:.62rem;"></i>${_esc(c.day_label)} ${_esc(c.session_label)}: ${lbl(c.a)} ↔ ${lbl(c.b)}</span></div>`).join('')}</div></td>
+      <td><div class="d-flex align-items-center gap-1">
+        <button class="btn btn-sm" style="border:1.5px solid #F59E0B;color:#B45309;border-radius:8px;padding:2px 8px;" title="Xem chi tiết" aria-label="Xem chi tiết" onclick="showStuConflict(${s.student_id}, 'tab')"><i class="bi bi-eye"></i></button>
+        ${s.pairs.filter(c => c.can_split).map(c => `<button class="btn btn-sm" style="border:1.5px solid #7C3AED;color:#6D28D9;border-radius:8px;padding:2px 8px;" title="Học tách tiết: ${_esc(lbl(c.a))} ↔ ${_esc(lbl(c.b))}" aria-label="Học tách tiết" onclick="openSplit(${s.student_id}, ${c.a.class_id}, ${c.b.class_id})"><i class="bi bi-scissors"></i></button>`).join('')}
+      </div></td>
     </tr>`).join('') + '</tbody></table>';
+}
+
+/* ── Học tách tiết: xử lý từng cặp lớp trùng ── */
+let _splitCtx = null;
+const _periodDots = (full, attend) => [1, 2, 3, 4].map(p => {
+  const inFull = p >= full[0] && p <= full[1], on = attend.includes(p);
+  return `<span style="display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:6px;font-size:.72rem;font-weight:700;margin-right:3px;` +
+    (on ? 'background:#7C3AED;color:#fff;' : inFull ? 'background:#F1F5F9;color:#94A3B8;text-decoration:line-through;' : 'background:#fff;color:#CBD5E1;border:1px dashed #E2E8F0;') + `">${p}</span>`;
+}).join('');
+async function openSplit(sid, ca, cb) {
+  const body = document.getElementById('split-body'), btn = document.getElementById('splitApplyBtn');
+  btn.disabled = true; _splitCtx = null;
+  body.innerHTML = '<div class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Đang tính các phương án...</div>';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalSplit')).show();
+  let d;
+  try {
+    d = await (await fetch('/admin/adjustment/split/options', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ student_id: sid, class_a: ca, class_b: cb }) })).json();
+  } catch { body.innerHTML = '<div class="alert alert-danger">Lỗi kết nối.</div>'; return; }
+  if (!d.ok) { body.innerHTML = `<div class="alert alert-warning mb-0">${_esc(d.error)}</div>`; return; }
+  _splitCtx = { sid, ca, cb, d };
+  const nm = x => `${_esc(x.subject)}${_esc(_cdTxt(x))}`;
+  const head = `<div class="mb-3"><div class="fw-bold">${_esc(d.student.full_name)} <span class="badge" style="background:#EFF6FF;color:#0369A1;">${_esc(d.student.class_name || '—')}</span></div>
+    <div class="text-muted" style="font-size:.8rem;">${_esc(d.day_label)} ${_esc(d.session_label)} · hai lớp đang trùng tiết</div></div>
+    <div class="row g-2 mb-3">${[d.a, d.b].map(x => `<div class="col-6"><div class="p-2" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;">
+      <div class="fw-semibold" style="font-size:.84rem;">${nm(x)}</div>
+      <div class="mt-1">${_periodDots([x.start_session, x.end_session], x.attend)}</div></div></div>`).join('')}</div>`;
+  if (!d.options.length) { body.innerHTML = head + `<div class="alert alert-danger mb-0"><i class="bi bi-slash-circle me-1"></i>${_esc(d.reason)}</div>`; return; }
+  body.innerHTML = head + `<div class="fw-semibold mb-2" style="font-size:.84rem;">Chọn phương án chia tiết ${d.options.length > 1 ? `(${d.options.length} phương án)` : '(duy nhất)'}:</div>` +
+    d.options.map((o, i) => `<label class="d-flex align-items-start gap-2 p-2 mb-2" style="border:1.5px solid #E2E8F0;border-radius:10px;cursor:pointer;">
+      <input type="radio" name="splitOpt" value="${i}" class="mt-1" onchange="document.getElementById('splitApplyBtn').disabled=false" ${d.options.length === 1 ? 'checked' : ''}>
+      <div style="flex:1;"><div style="font-size:.82rem;"><strong>${nm(d.a)}</strong>: tiết ${_fmtP(o.a)} <span class="ms-1">${_periodDots([d.a.start_session, d.a.end_session], o.a)}</span></div>
+      <div style="font-size:.82rem;" class="mt-1"><strong>${nm(d.b)}</strong>: tiết ${_fmtP(o.b)} <span class="ms-1">${_periodDots([d.b.start_session, d.b.end_session], o.b)}</span></div></div></label>`).join('') +
+    `<div class="text-muted" style="font-size:.74rem;"><i class="bi bi-info-circle me-1"></i>Ô tím = tiết học sinh sẽ học; ô gạch = tiết nhường cho lớp kia. Mỗi lớp phải còn ít nhất 1 tiết và các tiết phải liên tục. Thao tác được ghi vào lịch sử.</div>`;
+  if (d.options.length === 1) btn.disabled = false;
+}
+async function applySplit() {
+  const sel = document.querySelector('input[name=splitOpt]:checked');
+  if (!sel || !_splitCtx) return;
+  const o = _splitCtx.d.options[Number(sel.value)], btn = document.getElementById('splitApplyBtn');
+  btn.disabled = true;
+  try {
+    const d = await (await fetch('/admin/adjustment/split/apply', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ student_id: _splitCtx.sid, class_a: _splitCtx.ca, class_b: _splitCtx.cb, a_periods: o.a, b_periods: o.b }) })).json();
+    if (!d.ok) { showAlert(d.error || 'Không thể áp dụng.', 'error'); btn.disabled = false; return; }
+    bootstrap.Modal.getInstance(document.getElementById('modalSplit')).hide();
+    showAlert('Đã cho học sinh học tách tiết.', 'success');
+    loadConflictTab(); loadConfirmDash();
+  } catch { showAlert('Lỗi kết nối.', 'error'); btn.disabled = false; }
+}
+function renderSplitList() {
+  const card = document.getElementById('split-card'); if (!card) return;
+  card.style.display = _splitData.length ? '' : 'none';
+  document.getElementById('split-count-badge').textContent = _splitData.length;
+  document.getElementById('split-wrap').innerHTML = !_splitData.length ? '' :
+    `<table class="table admin-table mb-0"><thead><tr><th>Họ và tên</th><th style="width:90px;">Lớp</th><th>Các lớp học tách tiết</th><th style="width:130px;"></th></tr></thead><tbody>` +
+    _splitData.map(s => `<tr><td class="fw-semibold" style="font-size:.85rem;">${_esc(s.full_name)}</td>
+      <td><span class="badge rounded-pill" style="background:#EFF6FF;color:#0369A1;font-size:.7rem;">${_esc(s.class_name || '—')}</span></td>
+      <td>${s.classes.map(c => `<span class="me-1" style="background:#F5F3FF;color:#6D28D9;border:1px solid #DDD6FE;border-radius:6px;padding:1px 8px;font-size:.7rem;white-space:nowrap;">${_esc(c.day_label)} ${_esc(c.session_label)}: ${_esc(c.subject)}${_esc(_cdTxt(c))} · học tiết ${_esc(c.attend)} (lớp ${_esc(c.full)})</span>`).join('')}</td>
+      <td><button class="btn btn-sm fw-semibold" style="border:1.5px solid #94A3B8;color:#475569;border-radius:8px;font-size:.72rem;white-space:nowrap;" onclick="revokeSplit(${s.student_id}, ${s.classes[0].class_id})"><i class="bi bi-arrow-counterclockwise me-1"></i>Huỷ tách tiết</button></td></tr>`).join('') + '</tbody></table>';
+}
+function revokeSplit(sid, cid) {
+  showConfirm('Huỷ cho học tách tiết?', 'Học sinh sẽ học đủ tiết của các lớp này. Nếu hai lớp trùng giờ, học sinh sẽ hiện lại ở danh sách trùng giờ.', async function() {
+    try {
+      const d = await (await fetch('/admin/adjustment/split/revoke', { method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ student_id: sid, class_id: cid }) })).json();
+      if (!d.ok) { showAlert(d.error || 'Không thể huỷ.', 'error'); return; }
+      showAlert('Đã huỷ học tách tiết.', 'success'); loadConflictTab();
+    } catch { showAlert('Lỗi kết nối.', 'error'); }
+  }, { confirmText: 'Huỷ tách tiết', confirmClass: 'btn-danger' });
 }
 document.getElementById('modalStudents').addEventListener('hidden.bs.modal', () => {
   if (_confCtx === 'tab') { _stuClassId = null; _confCtx = 'class'; }

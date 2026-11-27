@@ -46,7 +46,7 @@
             {% for s in student_list %}
             <tr class="item-row" id="stu-row-{{ s.id }}" data-search="{{ s.full_name | lower }} {{ (s.class_name or '') | lower }}">
               <td class="text-muted row-idx" style="font-size:.72rem;"></td>
-              <td class="fw-semibold">{{ s.full_name | name_fmt }}</td>
+              <td class="fw-semibold">{{ s.full_name | name_fmt }}{% if attend_notes.get(s.id) %}<div><span class="badge" style="background:#EDE9FE;color:#6D28D9;font-size:.66rem;font-weight:600;"><i class="bi bi-scissors me-1"></i>{{ attend_notes[s.id] }}</span></div>{% endif %}</td>
               <td><span class="badge rounded-pill" style="background:#EFF6FF;color:#0369A1;font-size:.7rem;">{{ s.class_name or '—' }}</span></td>
               <td style="font-size:.78rem;">{% if s.gender == 'Nữ' %}<span style="color:#BE185D;">Nữ</span>{% elif s.gender %}<span style="color:#1E40AF;">Nam</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
               {% if can_delete %}

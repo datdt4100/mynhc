@@ -1725,7 +1725,7 @@ async function openEnrollDetail(classId, classLabel, slotLabel, event, day, ses,
           ? '<span style="font-size:.7rem;background:#FDF2F8;color:#9D174D;border-radius:6px;padding:1px 6px;font-weight:600;">Nữ</span>'
           : '';
       rows += '<tr><td style="text-align:center;color:#94A3B8;">' + (i+1) + '</td>'
-            + '<td style="font-weight:500;">' + s.full_name + '</td>'
+            + '<td style="font-weight:500;">' + s.full_name + (s.attend_note ? '<div><span style="font-size:.68rem;background:#EDE9FE;color:#6D28D9;border-radius:6px;padding:1px 7px;font-weight:600;">✂ ' + s.attend_note + '</span></div>' : '') + '</td>'
             + '<td style="color:#64748B;">' + (s.class_name || '') + '</td>'
             + '<td style="text-align:center;">' + genderBadge + '</td></tr>';
     });

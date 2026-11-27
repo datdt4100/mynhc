@@ -605,7 +605,7 @@ async function openStudentListModal(classId, e) {
       const bg = i % 2 === 1 ? 'background:#F8FAFC;' : '';
       return `<tr style="${bg}">
         <td style="padding:6px 10px;text-align:center;color:#64748B;">${i + 1}</td>
-        <td style="padding:6px 10px;font-weight:600;color:#0c4a6e;">${_gesc(s.full_name)}</td>
+        <td style="padding:6px 10px;font-weight:600;color:#0c4a6e;">${_gesc(s.full_name)}${s.attend_note ? `<div><span style="font-size:.68rem;background:#EDE9FE;color:#6D28D9;border-radius:6px;padding:1px 7px;font-weight:600;">✂ ${_gesc(s.attend_note)}</span></div>` : ''}</td>
         <td style="padding:6px 10px;text-align:center;color:#374151;">${_gesc(s.class_name)}</td>
         <td style="padding:6px 10px;text-align:center;font-size:.72rem;">${gt}</td>
       </tr>`;

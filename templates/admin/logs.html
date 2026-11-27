@@ -39,8 +39,10 @@
       ("delete_class", "Xoá lớp"),
       ("merge_class",  "Gộp lớp"),
       ("split_class",  "Tách lớp"),
+      ("update_class", "Sửa lớp"),
       ("reassign_teacher", "Đổi GV"),
       ("reschedule_class", "Đổi giờ"),
+      ("split_attendance", "Học tách tiết"),
       ("assign_room",  "Xếp phòng"),
       ("unassign_room","Gỡ phòng"),
       ("import_excel", "Nhập Excel"),
@@ -104,6 +106,10 @@
               <span style="background:#F3E8FF;color:#5B21B6;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">
                 <i class="bi bi-arrows-expand me-1"></i>Tách lớp
               </span>
+              {% elif row.action == "update_class" %}
+              <span style="background:#E0F2FE;color:#075985;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">
+                <i class="bi bi-pencil-square me-1"></i>Sửa lớp
+              </span>
               {% elif row.action == "reassign_teacher" %}
               <span style="background:#EFF6FF;color:#1E40AF;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">
                 <i class="bi bi-person-arrows me-1"></i>Đổi GV
@@ -111,6 +117,10 @@
               {% elif row.action == "reschedule_class" %}
               <span style="background:#FEF3C7;color:#92400E;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">
                 <i class="bi bi-clock-history me-1"></i>Đổi giờ lớp
+              </span>
+              {% elif row.action == "split_attendance" %}
+              <span style="background:#EDE9FE;color:#5B21B6;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">
+                <i class="bi bi-scissors me-1"></i>Học tách tiết
               </span>
               {% elif row.action == "assign_room" %}
               <span style="background:#F0FDF4;color:#14532D;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">

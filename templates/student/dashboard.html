@@ -74,6 +74,9 @@
   .stu-topic-line strong { font-weight:700; }
   .stu-topic { font-size:.62rem; color:#7C3AED; line-height:1.25; margin-top:1px; word-break:break-word; }
   .stu-topic i { font-size:.55rem; }
+  .stu-split { font-size:.62rem; color:#6D28D9; background:#EDE9FE; border-radius:10px; padding:1px 6px; display:inline-block; line-height:1.3; font-weight:700; white-space:nowrap; margin-left:3px; }
+  .stu-class-card > div:last-child { display:flex; flex-wrap:wrap; align-items:center; row-gap:2px; }
+  .stu-cal-cell[rowspan="1"] .stu-class-card { max-height:62px; overflow:hidden; }
 </style>
 <style>
 @media (max-width: 575.98px) {
@@ -123,7 +126,7 @@
 .stu-teacher  { font-size:.68rem; color:#15803D; line-height:1.2; }
 .stu-room     { font-size:.65rem; color:#15803D; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .stu-count    { font-size:.65rem; font-weight:600; padding:1px 5px; border-radius:10px; background:rgba(34,197,94,.12); color:#15803D; }
-@media (max-width:576px) { .stu-cal-cell { height:60px; } .stu-teacher { display:none; } }
+@media (max-width:576px) { .stu-cal-cell { height:60px; } .stu-teacher { display:none; } .stu-cal-cell[rowspan="1"] .stu-class-card { max-height:44px; } .stu-class-card > div:last-child { flex-wrap:nowrap; } .stu-count { font-size:.56rem; padding:1px 4px; white-space:nowrap; } .stu-split { font-size:.54rem; padding:1px 4px; margin-left:2px; } .stu-split i { font-size:.5rem; } }
 /* ── Tab buttons ── */
 .tab-nav { display:flex; gap:8px; margin-bottom:1.5rem; }
 .tab-btn {
@@ -277,7 +280,7 @@
                       <div class="stu-room" id="cal-room-{{ cls.id }}">{% if cls.location %}<i class="bi bi-geo-alt-fill" style="font-size:.6rem;"></i> {{ cls.location }}{% endif %}</div>
                     </div>
                     <div>
-                      <span class="stu-count" id="cal-count-{{ cls.id }}">{{ cnt }}{% if cls.max_capacity %}/{{ cls.max_capacity }}{% endif %} HS</span>
+                      <span class="stu-count" id="cal-count-{{ cls.id }}">{{ cnt }}{% if cls.max_capacity %}/{{ cls.max_capacity }}{% endif %} HS</span>{% if cell.partial %}<span class="stu-split" title="{{ cell.note }}" aria-label="{{ cell.note }}"><i class="bi bi-scissors"></i> {{ cell.short }}</span>{% endif %}
                     </div>
                   </div>
                 </td>
@@ -312,7 +315,7 @@
                       <div class="stu-room" id="cal-room-{{ cls.id }}">{% if cls.location %}<i class="bi bi-geo-alt-fill" style="font-size:.6rem;"></i> {{ cls.location }}{% endif %}</div>
                     </div>
                     <div>
-                      <span class="stu-count" id="cal-count-{{ cls.id }}">{{ cnt }}{% if cls.max_capacity %}/{{ cls.max_capacity }}{% endif %} HS</span>
+                      <span class="stu-count" id="cal-count-{{ cls.id }}">{{ cnt }}{% if cls.max_capacity %}/{{ cls.max_capacity }}{% endif %} HS</span>{% if cell.partial %}<span class="stu-split" title="{{ cell.note }}" aria-label="{{ cell.note }}"><i class="bi bi-scissors"></i> {{ cell.short }}</span>{% endif %}
                     </div>
                   </div>
                 </td>
@@ -466,6 +469,7 @@
                 &middot;
                 {{ session_label(cls.session_type, cls.start_session, cls.duration) }}
               </div>
+              {% if my_attend_notes.get(cls.id) %}<div class="small mb-1" style="color:#6D28D9;font-weight:600;"><i class="bi bi-scissors me-1"></i>{{ my_attend_notes[cls.id] }}</div>{% endif %}
             </div>
             {% set is_locked = supplement_reg_open and not student_reg_open and cls.id in locked_class_ids %}
             {% if (student_reg_open or supplement_reg_open) and phase2_allowed and not is_locked %}
@@ -575,6 +579,7 @@
                 <i class="bi bi-clock me-1" style="color:var(--p);"></i>
                 {{ session_label(cls.session_type, cls.start_session, cls.duration) }}
               </div>
+              {% if my_attend_notes.get(cls.id) %}<div class="small mb-1" style="color:#6D28D9;font-weight:600;"><i class="bi bi-scissors me-1"></i>{{ my_attend_notes[cls.id] }}</div>{% endif %}
               <div class="small mb-1 location-box-{{ cls.id }}"{% if not cls.location %} style="display:none"{% endif %}>
                 <i class="bi bi-geo-alt-fill me-1" style="color:var(--red);"></i>
                 <span class="fw-semibold location-text-{{ cls.id }}">{{ cls.location or '' }}</span>

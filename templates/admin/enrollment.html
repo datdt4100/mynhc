@@ -2060,6 +2060,8 @@ document.getElementById('modalStudents').addEventListener('hidden.bs.modal', () 
   loadConflictTab(); loadConfirmDash();
 });
 setTimeout(loadConflictTab, 0);
+/* auto-refresh like the confirm tab (keeps the tab badge current too); paused while hidden or a popup is open */
+setInterval(() => { if (!document.hidden && !document.querySelector('.modal.show')) loadConflictTab(); }, 15000);
 
 function openAddStudent() {
   _swapModal('modalStudents', 'modalAddStudent', () => {

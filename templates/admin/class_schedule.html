@@ -378,7 +378,7 @@ function _buildGrid(ses) {
     <th class="col-label"></th>`;
   for (const d of DAYS) h += `<th class="${thCls}">${DNAMES[d]}</th>`;
   h += `</tr></thead><tbody>`;
-  for (const [slot, label] of [[1,'Tiết 1–2'],[3,'Tiết 3–4']]) {
+  for (const [slot, label] of [1,2,3,4,5].map(n => [n, 'Bắt đầu tiết ' + n])) {
     h += `<tr><td class="col-label">${label}</td>`;
     for (const d of DAYS) h += `<td>${_cellHtml(ses, d, slot)}</td>`;
     h += `</tr>`;
@@ -389,7 +389,7 @@ function _buildGrid(ses) {
 
 function openDetail(day, slot, ses) {
   const items = (GRID[ses] || {})[`${day}_${slot}`] || [];
-  const label = `${DNAMES[day]} ${SLABEL[ses]} — Tiết ${slot}–${slot+1}`;
+  const label = `${DNAMES[day]} ${SLABEL[ses]} — bắt đầu tiết ${slot}`;
   document.getElementById('detailModalTitle').textContent = label;
   document.getElementById('detailModalSub').textContent =
     items.length ? `${items.length} lớp đã đăng ký · theo thứ tự thời gian` : 'Chưa có lớp';

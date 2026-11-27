@@ -163,7 +163,7 @@
             <div class="col-6 col-md-3"><label class="form-label fw-semibold mb-1" style="font-size:.78rem;">Buổi</label>
               <select id="rsSession" class="form-select form-select-sm"><option value="morning">Sáng</option><option value="afternoon">Chiều</option></select></div>
             <div class="col-6 col-md-3"><label class="form-label fw-semibold mb-1" style="font-size:.78rem;">Thời lượng</label>
-              <select id="rsDur" class="form-select form-select-sm" onchange="_rsFixStart()"><option value="1">1 tiết</option><option value="2">2 tiết</option><option value="4">4 tiết</option></select></div>
+              <select id="rsDur" class="form-select form-select-sm" onchange="_rsFixStart()"><option value="1">1 tiết</option><option value="2">2 tiết</option><option value="3">3 tiết</option><option value="4">4 tiết</option><option value="5">5 tiết</option></select></div>
             <div class="col-6 col-md-3"><label class="form-label fw-semibold mb-1" style="font-size:.78rem;">Tiết bắt đầu</label>
               <select id="rsStart" class="form-select form-select-sm"></select></div>
           </div>
@@ -513,7 +513,7 @@ const _rsCODE = {teacher: ['bi-person-x-fill', '#B91C1C', '#FEF2F2', '#FECACA', 
                  data: ['bi-journal-check', '#1D4ED8', '#EFF6FF', '#BFDBFE', 'Cảnh báo · ghi lại']};
 function _rsFixStart() {
   const dur = +document.getElementById('rsDur').value, sel = document.getElementById('rsStart'), cur = sel.value;
-  const opts = dur === 1 ? [1, 2, 3, 4] : dur === 2 ? [1, 3] : [1];
+  const opts = Array.from({length: 6 - dur}, (_, i) => i + 1);   // start so that the class ends by tiết 5
   sel.innerHTML = opts.map(n => `<option value="${n}">Tiết ${n}</option>`).join('');
   if (opts.includes(+cur)) sel.value = cur;
 }

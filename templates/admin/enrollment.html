@@ -2083,7 +2083,7 @@ function renderConflictTable() {
 
 /* ── Học tách tiết: xử lý từng cặp lớp trùng ── */
 let _splitCtx = null;
-const _periodDots = (full, attend) => [1, 2, 3, 4].map(p => {
+const _periodDots = (full, attend) => [1, 2, 3, 4, 5].map(p => {
   const inFull = p >= full[0] && p <= full[1], on = attend.includes(p);
   return `<span style="display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:6px;font-size:.72rem;font-weight:700;margin-right:3px;` +
     (on ? 'background:#7C3AED;color:#fff;' : inFull ? 'background:#F1F5F9;color:#94A3B8;text-decoration:line-through;' : 'background:#fff;color:#CBD5E1;border:1px dashed #E2E8F0;') + `">${p}</span>`;

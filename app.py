@@ -142,10 +142,10 @@ classes = Table(
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("teacher_id", Integer, nullable=False),
     Column("grade", Integer, nullable=False),
-    Column("duration", Integer, nullable=False),      # 1-4 tiết
+    Column("duration", Integer, nullable=False),      # 1-5 tiết
     Column("day_of_week", Integer, nullable=False),   # 2-7
     Column("session_type", Text, nullable=False),     # morning / afternoon
-    Column("start_session", Integer, nullable=False), # 1-4
+    Column("start_session", Integer, nullable=False), # 1-5
     Column("subject", Text, nullable=True),
     Column("chuyen_de", Text, nullable=True),              # Chuyên đề (optional)
     Column("location", Text, nullable=True),
@@ -186,7 +186,7 @@ room_external_busy = Table(
     Column("room_name", Text, nullable=False),
     Column("day_of_week", Integer, nullable=False),   # 2-7
     Column("session_type", Text, nullable=False),     # morning / afternoon
-    Column("tiet", Integer, nullable=False),          # 1-4
+    Column("tiet", Integer, nullable=False),          # 1-5
 )
 
 room_grade_slots = Table(
@@ -232,7 +232,7 @@ class_subject_slots = Table(
     Column("class_name", Text, nullable=False),      # e.g. "10C01"
     Column("day_of_week", Integer, nullable=False),  # 2-7
     Column("session_type", Text, nullable=False),    # 'morning' or 'afternoon'
-    Column("start_session", Integer, nullable=False),# 1-4
+    Column("start_session", Integer, nullable=False),# 1-5
 )
 
 homeroom_classes = Table(
@@ -1082,6 +1082,21 @@ def _norm_subj(s):
     return s.strip() if s else s
 
 
+MAX_TIET = 5     # periods per session (morning / afternoon)
+
+
+def _slot_error(dur, start):
+    """Validation message for a class slot, or None. Any duration 1..MAX_TIET starting at any period as long as it
+    ends by period MAX_TIET."""
+    if dur not in range(1, MAX_TIET + 1):
+        return f"Số tiết phải từ 1 đến {MAX_TIET}."
+    if not (1 <= start <= MAX_TIET):
+        return f"Tiết bắt đầu phải từ 1 đến {MAX_TIET}."
+    if start + dur - 1 > MAX_TIET:
+        return f"Tiết kết thúc vượt quá tiết {MAX_TIET}."
+    return None
+
+
 def _is_pe_subject(subject) -> bool:
     """Thể dục: classes may share one teacher and one venue in the same time slot."""
     return "the duc" in _fold(subject or "")
@@ -1908,18 +1923,13 @@ def teacher_register_class():
 
     if grade not in (10, 11, 12):
         return jsonify(ok=False, error="Khối phải là 10, 11 hoặc 12.")
-    if duration not in (1, 2, 4):
-        return jsonify(ok=False, error="Số tiết phải là 1, 2 hoặc 4.")
     if not (2 <= day_of_week <= 7):
         return jsonify(ok=False, error="Thứ phải từ 2 đến 7.")
     if session_type not in ("morning", "afternoon"):
         return jsonify(ok=False, error="Buổi không hợp lệ.")
-    if duration == 2 and start_session not in (1, 3):
-        return jsonify(ok=False, error="2 tiết chỉ được bắt đầu từ tiết 1 (tiết 1–2) hoặc tiết 3 (tiết 3–4).")
-    if duration == 4 and start_session != 1:
-        return jsonify(ok=False, error="4 tiết phải bắt đầu từ tiết 1.")
-    if start_session + duration - 1 > 4:
-        return jsonify(ok=False, error="Tiết kết thúc vượt quá tiết 4.")
+    _err = _slot_error(duration, start_session)
+    if _err:
+        return jsonify(ok=False, error=_err)
 
     subject   = session.get("subject_group") or (data.get("subject") or "").strip() or None
     chuyen_de = (data.get("chuyen_de") or "").strip() or None
@@ -2509,7 +2519,7 @@ def _build_schedule_wb(title, subtitle, slots):
         ws.row_dimensions[cur].height = 20
         cur += 1
 
-        for tiet in [1, 2, 3, 4]:
+        for tiet in range(1, MAX_TIET + 1):
             lc = ws.cell(row=cur, column=1, value=f"Tiết {tiet}")
             lc.font = Font(size=9, color="64748B")
             lc.alignment = Alignment(horizontal="center", vertical="center")
@@ -2588,14 +2598,14 @@ def _build_schedule_docx(title, subtitle, slots):
     sub = doc.add_paragraph(subtitle)
     sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
-    # Table: 11 rows × 7 cols
+    # Table: (2 + 2×MAX_TIET) rows × 7 cols
     ROW_HEADER = 0
     ROW_MORN   = 1
-    TIETS_MORN = [2, 3, 4, 5]   # rows for morning tiets 1-4
-    ROW_AFT    = 6
-    TIETS_AFT  = [7, 8, 9, 10]  # rows for afternoon tiets 1-4
+    TIETS_MORN = list(range(2, 2 + MAX_TIET))                 # rows for morning tiets
+    ROW_AFT    = 2 + MAX_TIET
+    TIETS_AFT  = list(range(ROW_AFT + 1, ROW_AFT + 1 + MAX_TIET))  # rows for afternoon tiets
 
-    tbl = doc.add_table(rows=11, cols=7)
+    tbl = doc.add_table(rows=ROW_AFT + 1 + MAX_TIET, cols=7)
     tbl.style = 'Table Grid'
 
     # Header row
@@ -3266,7 +3276,7 @@ def admin_rooms_busy_upload():
                     tiet = int(tiet_val)
                 except (ValueError, TypeError):
                     continue
-                if tiet not in (1, 2, 3, 4):
+                if tiet not in range(1, MAX_TIET + 1):
                     continue
 
                 for ci, (ses, dow) in col_map.items():
@@ -3406,7 +3416,7 @@ def admin_rooms_add_manual():
                 tiet = int(slot["tiet"])
             except (KeyError, ValueError, TypeError):
                 continue
-            if dow not in range(2, 8) or ses not in ("morning", "afternoon") or tiet not in (1, 2, 3, 4):
+            if dow not in range(2, 8) or ses not in ("morning", "afternoon") or tiet not in range(1, MAX_TIET + 1):
                 continue
             conn.execute(insert(room_external_busy).values(
                 room_name=room_name,
@@ -3464,7 +3474,7 @@ def admin_rooms_busy_template():
         c1.fill = header_fill; c1.font = bold_white; c1.alignment = center; c1.border = border
         c2.fill = header_fill; c2.font = bold_white; c2.alignment = center; c2.border = border
 
-    # Sample data rows (2 rooms × 4 tiết)
+    # Sample data rows (2 rooms × MAX_TIET tiết)
     # A101: conflict_check=x (bật), có ví dụ bận + giới hạn khối
     # A102: conflict_check="" (tắt), ví dụ chỉ K10 rảnh
     sample = [
@@ -3482,7 +3492,7 @@ def admin_rooms_busy_template():
     row = 3
     for stt, (room, cc_val, marks) in enumerate(sample, start=1):
         first_row = row
-        for tiet in (1, 2, 3, 4):
+        for tiet in range(1, MAX_TIET + 1):
             ws.cell(row=row, column=4).value = tiet  # col D = Tiết
             # Style morning cols E-J
             for col in range(5, 11):
@@ -3503,7 +3513,7 @@ def admin_rooms_busy_template():
                         c.fill = grade_fill
                     c.font = Font(bold=True, color="374151")
             row += 1
-        # Merge STT, Phòng, Kt xung đột across 4 rows
+        # Merge STT, Phòng, Kt xung đột across the tiết rows
         last_row = row - 1
         ws.merge_cells(f"A{first_row}:A{last_row}")
         ws.merge_cells(f"B{first_row}:B{last_row}")
@@ -3561,8 +3571,8 @@ def api_slot_impact_grid():
     dur   = request.args.get("duration", type=int)
     if grade not in (10, 11, 12):
         return jsonify(error="Khối không hợp lệ"), 400
-    if dur not in (1, 2, 4):
-        return jsonify(error="Số tiết phải là 1, 2 hoặc 4"), 400
+    if dur not in range(1, MAX_TIET + 1):
+        return jsonify(error=f"Số tiết phải từ 1 đến {MAX_TIET}"), 400
 
     teacher_id = session["user_id"]
     subject = _norm_subj(session.get("subject_group") or "")
@@ -3598,7 +3608,7 @@ def api_slot_impact_grid():
             free_map = {(r.day_of_week, r.session_type, r.tiet): r.free_grades for r in sg_rows}
             for _dow in range(2, 8):
                 for _ses in ("morning", "afternoon"):
-                    for _t in range(1, 5):
+                    for _t in range(1, MAX_TIET + 1):
                         fg = free_map.get((_dow, _ses, _t), "")
                         if not fg or str(grade) not in [x.strip() for x in fg.split(",")]:
                             sg_blocked_tiets.add((_dow, _ses, _t))
@@ -3618,11 +3628,11 @@ def api_slot_impact_grid():
         _backtrack(tmp, others, 0, [new_slot], count, 100)
         return count[0]
 
-    valid_starts = [1, 2, 3, 4] if dur == 1 else ([1, 3] if dur == 2 else [1])
+    valid_starts = list(range(1, MAX_TIET - dur + 2))
     grid = {}
     for dow in range(2, 8):
         for ses in ("morning", "afternoon"):
-            for start in range(1, 5):
+            for start in range(1, MAX_TIET + 1):
                 key = f"{dow}_{ses}_{start}"
                 if start not in valid_starts:
                     grid[key] = -1
@@ -3674,7 +3684,7 @@ def api_slot_impact():
         return jsonify(error="Khối không hợp lệ"), 400
     if sess not in ("morning", "afternoon"):
         return jsonify(error="Buổi không hợp lệ"), 400
-    if not (1 <= start <= 4) or not (1 <= dur <= 4) or start + dur - 1 > 4:
+    if _slot_error(dur, start):
         return jsonify(error="Tiết không hợp lệ"), 400
 
     subject = session.get("subject_group")
@@ -5318,13 +5328,15 @@ def admin_room_detail_export():
 
     DAYS   = [2, 3, 4, 5, 6, 7]
     DNAMES = {2:"Thứ Hai", 3:"Thứ Ba", 4:"Thứ Tư", 5:"Thứ Năm", 6:"Thứ Sáu", 7:"Thứ Bảy"}
-    SLOTS  = [1, 3]
-    SLBL   = {1:"T1-2", 3:"T3-4"}
+    SLOTS  = [1, 3, 5]
+    SLBL   = {1:"T1-2", 3:"T3-4", 5:"T5"}
+    SLEND  = {1: 2, 3: 4, 5: 5}
+    NCOL   = 1 + len(DAYS) * len(SLOTS)
 
     # Build booking lookup: (session, room, day, slot_start) → booking row
     book_map = {}
     for r in rows:
-        gs = 1 if r.start_session <= 2 else 3
+        gs = 1 if r.start_session <= 2 else (3 if r.start_session <= 4 else 5)
         k = (r.session_type, r.location, r.day_of_week, gs)
         if k not in book_map:
             book_map[k] = r
@@ -5334,7 +5346,7 @@ def admin_room_detail_export():
         busy_set.add((e.session_type, e.room_name, e.day_of_week, e.tiet))
 
     def is_ext_busy(ses, room, day, slot_start):
-        return any((ses, room, day, t) in busy_set for t in range(slot_start, slot_start + 2))
+        return any((ses, room, day, t) in busy_set for t in range(slot_start, SLEND[slot_start] + 1))
 
     from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
     wb = openpyxl.Workbook()
@@ -5347,7 +5359,7 @@ def admin_room_detail_export():
         # Header row 1: Phòng + merged day names
         hdr1 = ["Phòng"]
         for d in DAYS:
-            hdr1 += [DNAMES[d], ""]
+            hdr1 += [DNAMES[d]] + [""] * (len(SLOTS) - 1)
         ws.append(hdr1)
 
         # Header row 2: blank + slot labels
@@ -5359,15 +5371,15 @@ def admin_room_detail_export():
 
         # Merge day name cells in row 1
         for i, d in enumerate(DAYS):
-            col = 2 + i * 2
-            ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + 1)
+            col = 2 + i * len(SLOTS)
+            ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + len(SLOTS) - 1)
 
         # Style headers
         hdr_fill  = PatternFill("solid", fgColor="075985")
         hdr_font  = Font(color="FFFFFF", bold=True, size=9)
         hdr_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
         for row_idx in [1, 2]:
-            for col_idx in range(1, 14):
+            for col_idx in range(1, NCOL + 1):
                 c = ws.cell(row_idx, col_idx)
                 c.fill = hdr_fill
                 c.font = hdr_font
@@ -5377,7 +5389,7 @@ def admin_room_detail_export():
         ws.row_dimensions[1].height = 18
         ws.row_dimensions[2].height = 16
         ws.column_dimensions["A"].width = 18
-        for col_idx in range(2, 14):
+        for col_idx in range(2, NCOL + 1):
             ws.column_dimensions[get_column_letter(col_idx)].width = 18
 
         # Data rows
@@ -5396,7 +5408,7 @@ def admin_room_detail_export():
             ws.append(row_data)
             r_idx = ws.max_row
             ws.row_dimensions[r_idx].height = 44
-            for col_idx in range(1, 14):
+            for col_idx in range(1, NCOL + 1):
                 c = ws.cell(r_idx, col_idx)
                 c.alignment = Alignment(horizontal="center", vertical="center",
                                         wrap_text=True)
@@ -5407,8 +5419,8 @@ def admin_room_detail_export():
                 else:
                     c.font = Font(size=8)
                     # Color booked cells by grade
-                    bk = book_map.get((ses, room, DAYS[(col_idx - 2) // 2],
-                                       SLOTS[(col_idx - 2) % 2]))
+                    bk = book_map.get((ses, room, DAYS[(col_idx - 2) // len(SLOTS)],
+                                       SLOTS[(col_idx - 2) % len(SLOTS)]))
                     if bk:
                         grade_colors = {10: "DBEAFE", 11: "DCFCE7", 12: "FFF7ED"}
                         fill_color = grade_colors.get(bk.grade, "F1F5F9")
@@ -5446,10 +5458,11 @@ def admin_register_class():
 
     if grade not in (10, 11, 12):
         return jsonify(ok=False, error="Khối phải là 10, 11 hoặc 12.")
-    if duration not in (1, 2, 4):
-        return jsonify(ok=False, error="Số tiết phải là 1, 2 hoặc 4.")
     if session_type not in ("morning", "afternoon"):
         return jsonify(ok=False, error="Buổi không hợp lệ.")
+    _err = _slot_error(duration, start_session)
+    if _err:
+        return jsonify(ok=False, error=_err)
 
     end_session = start_session + duration - 1
     with engine.begin() as conn:
@@ -5818,14 +5831,9 @@ def _parse_new_slot(data):
         return None, "Thứ phải từ 2 đến 7."
     if ses not in ("morning", "afternoon"):
         return None, "Buổi không hợp lệ."
-    if dur not in (1, 2, 4):
-        return None, "Số tiết phải là 1, 2 hoặc 4."
-    if dur == 2 and start not in (1, 3):
-        return None, "2 tiết chỉ được bắt đầu từ tiết 1 hoặc tiết 3."
-    if dur == 4 and start != 1:
-        return None, "4 tiết phải bắt đầu từ tiết 1."
-    if start < 1 or start + dur - 1 > 4:
-        return None, "Tiết kết thúc vượt quá tiết 4."
+    _err = _slot_error(dur, start)
+    if _err:
+        return None, _err
     return {"day": day, "session": ses, "start": start, "dur": dur}, None
 
 
@@ -7072,8 +7080,8 @@ def admin_import_classes_excel():
                 if thu not in range(2, 8):
                     errors_list.append(f"Dòng {i}: Thứ '{thu}' không hợp lệ.")
                     continue
-                if tiet not in (1, 2, 3, 4):
-                    errors_list.append(f"Dòng {i}: Tiết bắt đầu '{tiet}' không hợp lệ (phải là 1, 2, 3 hoặc 4).")
+                if tiet not in range(1, MAX_TIET + 1):
+                    errors_list.append(f"Dòng {i}: Tiết bắt đầu '{tiet}' không hợp lệ (phải từ 1 đến {MAX_TIET}).")
                     continue
 
                 # Resolve teacher
@@ -7242,7 +7250,7 @@ def _build_class_schedule_grid(conn):
     for ses in ("morning", "afternoon"):
         grid_json[ses] = {}
         for d in range(2, 8):
-            for s in (1, 3):
+            for s in range(1, MAX_TIET + 1):
                 grid_json[ses][f"{d}_{s}"] = []
     for c in all_classes:
         key = f"{c.day_of_week}_{c.start_session}"
@@ -7713,7 +7721,7 @@ def admin_subject_slots_save():
                 ses = (s.get("session_type") or "").strip()
                 st  = int(s.get("start_session") or 0)
                 cls_grade = _grade_from_classname(cn)
-                if cn and cls_grade and 2 <= dow <= 7 and ses in ("morning", "afternoon") and 1 <= st <= 4:
+                if cn and cls_grade and 2 <= dow <= 7 and ses in ("morning", "afternoon") and 1 <= st <= MAX_TIET:
                     conn.execute(insert(class_subject_slots).values(
                         subject=subject, grade=cls_grade,
                         class_name=cn, day_of_week=dow,
@@ -7729,7 +7737,7 @@ def admin_subject_slots_save():
                 dow = int(s.get("day_of_week") or 0)
                 ses = (s.get("session_type") or "").strip()
                 st  = int(s.get("start_session") or 0)
-                if cn and 2 <= dow <= 7 and ses in ("morning", "afternoon") and 1 <= st <= 4:
+                if cn and 2 <= dow <= 7 and ses in ("morning", "afternoon") and 1 <= st <= MAX_TIET:
                     conn.execute(insert(class_subject_slots).values(
                         subject=subject, grade=grade,
                         class_name=cn, day_of_week=dow,
@@ -7801,7 +7809,7 @@ def admin_subject_slots_upload():
         if not m:
             continue
         start = int(m.group(1))
-        if not (1 <= start <= 4):
+        if not (1 <= start <= MAX_TIET):
             continue
         for col_i, day in col_day.items():
             if col_i >= len(row):

@@ -484,7 +484,7 @@
             <tr class="ses-divider morning">
               <td colspan="7"><i class="bi bi-brightness-high me-1"></i>Buổi Sáng</td>
             </tr>
-            {% for t in [1,2,3,4] %}
+            {% for t in [1,2,3,4,5] %}
             <tr>
               <td class="tiet-col">Tiết {{ t }}</td>
               {% for d in [2,3,4,5,6,7] %}
@@ -543,7 +543,7 @@
             <tr class="ses-divider afternoon">
               <td colspan="7"><i class="bi bi-sunset me-1"></i>Buổi Chiều</td>
             </tr>
-            {% for t in [1,2,3,4] %}
+            {% for t in [1,2,3,4,5] %}
             <tr>
               <td class="tiet-col">Tiết {{ t }}</td>
               {% for d in [2,3,4,5,6,7] %}
@@ -1106,7 +1106,7 @@ async function loadSlotGrid() {
     if (day && ses && ss) {
       const key = `${day}_${ses}_${ss}`;
       const dur = parseInt(document.getElementById('regDuration').value);
-      if (_gridData[key] !== undefined && _gridData[key] !== -1 && ss + dur - 1 <= 4) {
+      if (_gridData[key] !== undefined && _gridData[key] !== -1 && ss + dur - 1 <= 5) {
         _highlightAndBadge(day, ses, ss, _gridData);
       } else {
         // slot cũ không còn hợp lệ với duration mới → reset
@@ -1178,8 +1178,11 @@ function _slotTitle(val, maxCombos) {
 
 function _renderSlotGrid(gridData, maxCombos, dur, noRooms = new Set()) {
   const days = [2,3,4,5,6,7];
-  // Groups of tiets: duration=2 → [1-2, 3-4]; duration=4 → [1-4]
-  const tietGroups = dur === 2 ? [[1,2],[3,4]] : [[1,2,3,4]];
+  // Tile the 5 tiets of a session with blocks of `dur` tiets; leftover tiets become single (disabled) rows
+  const tietGroups = [];
+  let _t = 1;
+  while (_t + dur - 1 <= 5) { tietGroups.push(Array.from({length: dur}, (_, i) => _t + i)); _t += dur; }
+  for (; _t <= 5; _t++) tietGroups.push([_t]);
   const sessions = [
     {key:'morning',   label:'Buổi Sáng'},
     {key:'afternoon', label:'Buổi Chiều'},
@@ -1293,7 +1296,7 @@ function _highlightAndBadge(day, ses, start, gridData) {
     sel ? sel.dataset.combos : -1
   );
 
-  if (combos < 0 || start + dur - 1 > 4) {
+  if (combos < 0 || start + dur - 1 > 5) {
     badge.classList.add('d-none');
     return;
   }
@@ -1518,13 +1521,13 @@ function showRoomDay(day) {
   document.getElementById('rsHead').innerHTML = `
     <tr>
       <th rowspan="2" style="vertical-align:middle; min-width:130px; background:#F8FAFC; font-size:.75rem; padding:6px 8px;">Phòng</th>
-      <th colspan="4" class="text-center" style="background:#FFF7ED; color:#C2410C; font-weight:700; font-size:.74rem; padding:4px;">Buổi Sáng</th>
-      <th colspan="4" class="text-center" style="background:#EFF6FF; color:#1D4ED8; font-weight:700; font-size:.74rem; padding:4px;">Buổi Chiều</th>
+      <th colspan="5" class="text-center" style="background:#FFF7ED; color:#C2410C; font-weight:700; font-size:.74rem; padding:4px;">Buổi Sáng</th>
+      <th colspan="5" class="text-center" style="background:#EFF6FF; color:#1D4ED8; font-weight:700; font-size:.74rem; padding:4px;">Buổi Chiều</th>
     </tr>
     <tr>
-      ${['morning','morning','morning','morning','afternoon','afternoon','afternoon','afternoon']
+      ${['morning','morning','morning','morning','morning','afternoon','afternoon','afternoon','afternoon','afternoon']
         .map((ses, i) => {
-          const t = (i % 4) + 1;
+          const t = (i % 5) + 1;
           const bg = ses === 'morning' ? '#FFF7ED' : '#EFF6FF';
           const hl = hlSet.has(ses + ':' + t) ? 'border-bottom: 3px solid #3B82F6;' : '';
           return `<th class="text-center" style="background:${bg}; font-size:.72rem; padding:4px; ${hl}">T${t}</th>`;
@@ -1535,7 +1538,7 @@ function showRoomDay(day) {
   document.getElementById('rsBody').innerHTML = rooms.map(room => {
     let cells = '';
     ['morning','afternoon'].forEach(ses => {
-      for (let t = 1; t <= 4; t++) {
+      for (let t = 1; t <= 5; t++) {
         const isBooked   = bmap[room] && bmap[room][ses] && bmap[room][ses].has(t);
         const isHl       = hlSet.has(ses + ':' + t);
         const info       = isBooked ? (binfo[room][ses][t] || '') : '';

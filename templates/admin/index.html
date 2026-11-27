@@ -1789,6 +1789,7 @@
               <option value="2">Tiết 2</option>
               <option value="3">Tiết 3</option>
               <option value="4">Tiết 4</option>
+              <option value="5">Tiết 5</option>
             </select>
           </div>
           <div class="col-6">
@@ -1796,6 +1797,9 @@
             <select id="manDuration" onchange="_manLoadRooms()" class="form-select form-select-sm" style="font-size:.82rem;border-radius:8px;">
               <option value="2">2 tiết</option>
               <option value="1">1 tiết</option>
+              <option value="3">3 tiết</option>
+              <option value="4">4 tiết</option>
+              <option value="5">5 tiết</option>
             </select>
           </div>
           <div class="col-6">
@@ -2532,7 +2536,7 @@ function _buildAddRoomGrid() {
 
   for (const ses of _SESSIONS) {
     html += `<tr><td colspan="7" style="padding:6px 8px 2px; font-weight:700; color:#475569; font-size:.72rem;">${ses.label}</td></tr>`;
-    for (let tiet = 1; tiet <= 4; tiet++) {
+    for (let tiet = 1; tiet <= 5; tiet++) {
       html += `<tr><td style="padding:3px 8px; font-size:.75rem; color:#64748B; font-weight:600; white-space:nowrap;">Tiết ${tiet}</td>`;
       for (const d of _DAYS) {
         const key = _busyKey(d, ses.key, tiet);
@@ -2679,12 +2683,12 @@ function _renderSched() {
   h += `</tr></thead><tbody>`;
 
   for (const room of _schedRooms) {
-    for (let tiet = 1; tiet <= 4; tiet++) {
+    for (let tiet = 1; tiet <= 5; tiet++) {
       h += `<tr>`;
       if (tiet === 1) {
         const ccChecked = (_schedConflict[room] !== false) ? 'checked' : '';
         const rid = _rid(room);
-        h += `<td rowspan="4" class="sched-room-cell" data-room="${_esc(room)}"
+        h += `<td rowspan="5" class="sched-room-cell" data-room="${_esc(room)}"
           style="padding:5px 7px;border:1px solid #E2E8F0;vertical-align:middle;text-align:center;
                  background:#F8FAFC;position:sticky;left:0;z-index:3;min-width:${W0}px;">
           <div style="display:flex;align-items:center;gap:3px;justify-content:center;flex-wrap:wrap;">
@@ -3900,7 +3904,7 @@ function _renderSubjSchedGrid() {
   for (const ses of _SG_SESS) {
     const sbg = ses.key === 'morning' ? mBg : aBg;
     h += `<tr><td colspan="${1+_SG_DAYS.length}" style="padding:4px 4px 2px;font-size:.67rem;font-weight:700;color:#475569;background:${sbg};">${ses.label}</td></tr>`;
-    for (let tiet = 1; tiet <= 4; tiet++) {
+    for (let tiet = 1; tiet <= 5; tiet++) {
       h += `<tr><td style="padding:2px 2px;font-size:.67rem;color:#64748B;font-weight:700;text-align:center;">T${tiet}</td>`;
       for (const d of _SG_DAYS) {
         const key = `${d}_${ses.key}_${tiet}`;

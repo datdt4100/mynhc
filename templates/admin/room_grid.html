@@ -212,8 +212,9 @@
 <script>
 const _RG_DAYS      = [2,3,4,5,6,7];
 const _RG_DAY_NAMES = {2:'Thứ Hai',3:'Thứ Ba',4:'Thứ Tư',5:'Thứ Năm',6:'Thứ Sáu',7:'Thứ Bảy'};
-const _RG_SLOTS     = [1,3];
-const _RG_SLOT_LBL  = {1:'T1–2', 3:'T3–4'};
+const _RG_SLOTS     = [1,3,5];
+const _RG_SLOT_LBL  = {1:'T1–2', 3:'T3–4', 5:'T5'};
+const _RG_SLOT_END  = {1:2, 3:4, 5:5};   // last tiết covered by each slot
 const _RG_GRADE_ST  = {
   10: {bg:'#DBEAFE',bdr:'#93C5FD',txt:'#1D4ED8'},
   11: {bg:'#DCFCE7',bdr:'#86EFAC',txt:'#166534'},
@@ -277,8 +278,8 @@ function _renderGridView() {
   bookings.filter(b => b.session === ses).forEach(b => {
     const bEnd = b.start + b.duration - 1;
     for (const s of _RG_SLOTS) {
-      // slot s covers tiets s .. s+1; mark if booking overlaps
-      if (b.start <= s + 1 && bEnd >= s) {
+      // slot s covers tiets s .. _RG_SLOT_END[s]; mark if booking overlaps
+      if (b.start <= _RG_SLOT_END[s] && bEnd >= s) {
         const key = `${b.room}_${b.day}_${s}`;
         if (!bookMap[key]) bookMap[key] = b;
       }
@@ -292,7 +293,7 @@ function _renderGridView() {
   });
 
   function isExtBusy(room, day, slotStart) {
-    for (let t = slotStart; t <= slotStart + 1; t++)
+    for (let t = slotStart; t <= _RG_SLOT_END[slotStart]; t++)
       if (busyTiet[`${room}_${day}_${t}`]) return true;
     return false;
   }
@@ -302,17 +303,18 @@ function _renderGridView() {
 
   const CH  = 50;
   const RWP = 14;
-  const CWP = ((100 - RWP) / 12).toFixed(3);
+  const NSL = _RG_SLOTS.length;
+  const CWP = ((100 - RWP) / (_RG_DAYS.length * NSL)).toFixed(3);
   const TD  = `padding:2px 2px;border:1px solid #E2E8F0;`;
   const IH  = `height:${CH}px;border-radius:5px;box-sizing:border-box;overflow:hidden;`;
 
-  let h = `<table style="border-collapse:collapse;table-layout:fixed;font-size:.7rem;width:100%;min-width:860px;">
+  let h = `<table style="border-collapse:collapse;table-layout:fixed;font-size:.7rem;width:100%;min-width:1200px;">
   <colgroup><col style="width:${RWP}%;">`;
-  for (let i = 0; i < 12; i++) h += `<col style="width:${CWP}%;">`;
+  for (let i = 0; i < _RG_DAYS.length * NSL; i++) h += `<col style="width:${CWP}%;">`;
   h += `</colgroup><thead><tr>
     <th rowspan="2" style="${_RG_TH}text-align:left;position:sticky;left:0;z-index:5;">Phòng</th>`;
   for (const d of _RG_DAYS)
-    h += `<th colspan="2" style="${_RG_TH}">${_RG_DAY_NAMES[d]}</th>`;
+    h += `<th colspan="${NSL}" style="${_RG_TH}">${_RG_DAY_NAMES[d]}</th>`;
   h += `</tr><tr>`;
   for (const d of _RG_DAYS)
     for (const s of _RG_SLOTS)

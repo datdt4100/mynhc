@@ -5328,103 +5328,75 @@ def admin_room_detail_export():
 
     DAYS   = [2, 3, 4, 5, 6, 7]
     DNAMES = {2:"Thứ Hai", 3:"Thứ Ba", 4:"Thứ Tư", 5:"Thứ Năm", 6:"Thứ Sáu", 7:"Thứ Bảy"}
-    SLOTS  = [1, 3, 5]
-    SLBL   = {1:"T1-2", 3:"T3-4", 5:"T5"}
-    SLEND  = {1: 2, 3: 4, 5: 5}
-    NCOL   = 1 + len(DAYS) * len(SLOTS)
-
-    # Build booking lookup: (session, room, day, slot_start) → booking row
-    book_map = {}
+    TIETS  = list(range(1, MAX_TIET + 1))     # one column per tiết, classes / busy blocks are merged across their tiết
+    NT     = len(TIETS)
+    NCOL   = 1 + len(DAYS) * NT
+    busy_set = {(e.session_type, e.room_name, e.day_of_week, e.tiet) for e in ext_busy_rows}
+    cover = {}                                # (ses, room, day, tiet) -> booking
     for r in rows:
-        gs = 1 if r.start_session <= 2 else (3 if r.start_session <= 4 else 5)
-        k = (r.session_type, r.location, r.day_of_week, gs)
-        if k not in book_map:
-            book_map[k] = r
-
-    busy_set = set()
-    for e in ext_busy_rows:
-        busy_set.add((e.session_type, e.room_name, e.day_of_week, e.tiet))
-
-    def is_ext_busy(ses, room, day, slot_start):
-        return any((ses, room, day, t) in busy_set for t in range(slot_start, SLEND[slot_start] + 1))
+        for t_ in range(r.start_session, min(r.start_session + r.duration - 1, MAX_TIET) + 1):
+            cover.setdefault((r.session_type, r.location, r.day_of_week, t_), r)
 
     from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
     wb = openpyxl.Workbook()
     thin = Side(border_style="thin", color="CBD5E1")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    grade_colors = {10: "DBEAFE", 11: "DCFCE7", 12: "FFF7ED"}
 
     for ses, ses_label in [("morning", "Buổi Sáng"), ("afternoon", "Buổi Chiều")]:
         ws = wb.create_sheet(ses_label)
-
-        # Header row 1: Phòng + merged day names
-        hdr1 = ["Phòng"]
-        for d in DAYS:
-            hdr1 += [DNAMES[d]] + [""] * (len(SLOTS) - 1)
-        ws.append(hdr1)
-
-        # Header row 2: blank + slot labels
-        hdr2 = [""]
-        for d in DAYS:
-            for s in SLOTS:
-                hdr2.append(SLBL[s])
-        ws.append(hdr2)
-
-        # Merge day name cells in row 1
+        ws.append(["Phòng"] + sum(([DNAMES[d]] + [""] * (NT - 1) for d in DAYS), []))
+        ws.append([""] + [f"T{t_}" for _ in DAYS for t_ in TIETS])
         for i, d in enumerate(DAYS):
-            col = 2 + i * len(SLOTS)
-            ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + len(SLOTS) - 1)
-
-        # Style headers
+            col = 2 + i * NT
+            ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + NT - 1)
         hdr_fill  = PatternFill("solid", fgColor="075985")
         hdr_font  = Font(color="FFFFFF", bold=True, size=9)
         hdr_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        for row_idx in [1, 2]:
+        for row_idx in (1, 2):
             for col_idx in range(1, NCOL + 1):
                 c = ws.cell(row_idx, col_idx)
-                c.fill = hdr_fill
-                c.font = hdr_font
-                c.alignment = hdr_align
-                c.border = border
-
+                c.fill, c.font, c.alignment, c.border = hdr_fill, hdr_font, hdr_align, border
         ws.row_dimensions[1].height = 18
         ws.row_dimensions[2].height = 16
         ws.column_dimensions["A"].width = 18
         for col_idx in range(2, NCOL + 1):
-            ws.column_dimensions[get_column_letter(col_idx)].width = 18
+            ws.column_dimensions[get_column_letter(col_idx)].width = 9
 
-        # Data rows
         for room in all_rooms:
-            row_data = [room]
-            for d in DAYS:
-                for s in SLOTS:
-                    bk = book_map.get((ses, room, d, s))
-                    if bk:
-                        subj = bk.subject or bk.subject_group or ""
-                        row_data.append(f"K{bk.grade} – {subj}\n{bk.teacher_name}" + (f"\nCĐ: {bk.chuyen_de}" if bk.chuyen_de else ""))
-                    elif is_ext_busy(ses, room, d, s):
-                        row_data.append("Bận")
-                    else:
-                        row_data.append("")
-            ws.append(row_data)
+            ws.append([room])
             r_idx = ws.max_row
             ws.row_dimensions[r_idx].height = 44
+            a_cell = ws.cell(r_idx, 1)
+            a_cell.font = Font(bold=True, size=8)
+            a_cell.alignment = Alignment(horizontal="left", vertical="center")
             for col_idx in range(1, NCOL + 1):
-                c = ws.cell(r_idx, col_idx)
-                c.alignment = Alignment(horizontal="center", vertical="center",
-                                        wrap_text=True)
-                c.border = border
-                if col_idx == 1:
-                    c.font = Font(bold=True, size=8)
-                    c.alignment = Alignment(horizontal="left", vertical="center")
-                else:
-                    c.font = Font(size=8)
-                    # Color booked cells by grade
-                    bk = book_map.get((ses, room, DAYS[(col_idx - 2) // len(SLOTS)],
-                                       SLOTS[(col_idx - 2) % len(SLOTS)]))
+                ws.cell(r_idx, col_idx).border = border
+            for di, d in enumerate(DAYS):
+                t_ = 1
+                while t_ <= NT:
+                    col = 2 + di * NT + (t_ - 1)
+                    bk = cover.get((ses, room, d, t_))
                     if bk:
-                        grade_colors = {10: "DBEAFE", 11: "DCFCE7", 12: "FFF7ED"}
-                        fill_color = grade_colors.get(bk.grade, "F1F5F9")
-                        c.fill = PatternFill("solid", fgColor=fill_color)
+                        e = min(bk.start_session + bk.duration - 1, NT)
+                        subj = bk.subject or bk.subject_group or ""
+                        txt = f"K{bk.grade} – {subj}\n{_name_fmt(bk.teacher_name)}" + (f"\nCĐ: {bk.chuyen_de}" if bk.chuyen_de else "")
+                        fill = PatternFill("solid", fgColor=grade_colors.get(bk.grade, "F1F5F9"))
+                    elif (ses, room, d, t_) in busy_set:
+                        e = t_
+                        while e + 1 <= NT and (ses, room, d, e + 1) in busy_set and (ses, room, d, e + 1) not in cover:
+                            e += 1
+                        txt, fill = "Bận", PatternFill("solid", fgColor="E5E7EB")
+                    else:
+                        t_ += 1
+                        continue
+                    if e > t_:
+                        ws.merge_cells(start_row=r_idx, start_column=col, end_row=r_idx, end_column=col + (e - t_))
+                    c = ws.cell(r_idx, col)
+                    c.value, c.fill = txt, fill
+                    c.font = Font(size=8)
+                    c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                    t_ = e + 1
 
     # Remove default empty sheet
     if "Sheet" in wb.sheetnames:
@@ -6553,7 +6525,7 @@ def admin_classes_available_for_slot():
             .where(and_(
                 classes.c.session_type  == session_type,
                 classes.c.day_of_week   == day_of_week,
-                classes.c.start_session <= start_session + 1,
+                classes.c.start_session <= start_session,
                 (classes.c.start_session + classes.c.duration - 1) >= start_session,
                 classes.c.location.is_(None),
                 classes.c.is_published  == 1,
@@ -7886,7 +7858,7 @@ def admin_classes_assigned_for_slot():
     exclude_room  = request.args.get("exclude_room", "") or ""
     if not all([session_type, day_of_week, start_session]):
         return jsonify(ok=False, error="Thiếu tham số.")
-    end_session = start_session + 1
+    end_session = start_session      # the clicked tiết
     with engine.connect() as conn:
         rows = conn.execute(
             select(classes, teachers.c.full_name.label("teacher_name"))
@@ -8009,7 +7981,7 @@ def op_classes_assigned_for_slot():
     exclude_room  = request.args.get("exclude_room", "") or ""
     if not all([session_type, day_of_week, start_session]):
         return jsonify(ok=False, error="Thiếu tham số.")
-    end_session = start_session + 1
+    end_session = start_session      # the clicked tiết
     with engine.connect() as conn:
         rows = conn.execute(
             select(classes, teachers.c.full_name.label("teacher_name"))

@@ -1177,19 +1177,15 @@ function _slotTitle(val, maxCombos) {
 }
 
 function _renderSlotGrid(gridData, maxCombos, dur, noRooms = new Set()) {
+  // One cell per (day, tiết) = a possible START tiết. Any start works as long as the class ends by tiết 5
+  // (e.g. 2 tiết: 1-2, 2-3, 3-4, 4-5). Selecting a cell highlights all `dur` tiết of that class.
   const days = [2,3,4,5,6,7];
-  // Tile the 5 tiets of a session with blocks of `dur` tiets; leftover tiets become single (disabled) rows
-  const tietGroups = [];
-  let _t = 1;
-  while (_t + dur - 1 <= 5) { tietGroups.push(Array.from({length: dur}, (_, i) => _t + i)); _t += dur; }
-  for (; _t <= 5; _t++) tietGroups.push([_t]);
   const sessions = [
     {key:'morning',   label:'Buổi Sáng'},
     {key:'afternoon', label:'Buổi Chiều'},
   ];
 
   let html = `<table style="border-collapse:separate; border-spacing:3px; width:100%; table-layout:fixed; font-size:.73rem;">`;
-  // Header — label col fixed, day cols share rest equally
   html += `<tr><th style="padding:4px 6px; color:#64748B; font-weight:600; width:56px;"></th>`;
   for (const d of days)
     html += `<th style="padding:4px 2px; text-align:center; color:#0369A1; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${DAY_NAMES[d]}</th>`;
@@ -1198,70 +1194,46 @@ function _renderSlotGrid(gridData, maxCombos, dur, noRooms = new Set()) {
   for (const ses of sessions) {
     html += `<tr><td colspan="7" style="padding:5px 6px 2px; font-weight:700; color:#475569; font-size:.72rem; letter-spacing:.03em;">
       ${ses.label}</td></tr>`;
-
-    for (const group of tietGroups) {
-      const slotStart = group[0];   // start tiết for this block
-      const key = `${days[0]}_${ses.key}_${slotStart}`; // check validity with any day
-
-      for (let gi = 0; gi < group.length; gi++) {
-        const tiet = group[gi];
-        const isFirst = gi === 0;
-        html += `<tr>`;
-        // Tiet label column (every row)
-        html += `<td style="padding:3px 6px; color:#64748B; font-weight:600; white-space:nowrap;">Tiết ${tiet}</td>`;
-
-        if (isFirst) {
-          // Render slot cells with rowspan = group size
-          for (const d of days) {
-            const k = `${d}_${ses.key}_${slotStart}`;
-            const val = gridData[k];
-            const rs = group.length;
-            const cellH = rs * 32 + (rs - 1) * 3; // height including border-spacing gaps
-            // Inner flex-column: rs equal sections separated by dashed lines
-            const tietH = Math.floor(cellH / rs);
-            const buildInner = (color) => {
-              let s = `<div style="display:flex; flex-direction:column; height:100%; border-radius:6px; overflow:hidden;">`;
-              for (let i = 0; i < rs; i++) {
-                if (i > 0) s += `<div style="border-top:1px dashed ${color}; flex-shrink:0;"></div>`;
-                s += `<div style="flex:1;"></div>`;
-              }
-              s += `</div>`;
-              return s;
-            };
-            if (val === -1 || val === undefined) {
-              html += `<td rowspan="${rs}" style="padding:2px; vertical-align:top;">
-                <div style="height:${cellH}px; border-radius:6px; background:#F1F5F9; border:1px solid #E2E8F0; cursor:not-allowed; opacity:.4;">
-                  ${buildInner('rgba(0,0,0,.1)')}
-                </div></td>`;
-            } else if (noRooms.has(k)) {
-              html += `<td rowspan="${rs}" style="padding:2px; vertical-align:top;" title="Không còn phòng trống">
-                <div style="height:${cellH}px; border-radius:6px; cursor:not-allowed;
-                            background:repeating-linear-gradient(45deg,#E5E7EB,#E5E7EB 4px,#F3F4F6 4px,#F3F4F6 8px);
-                            border:1px solid #D1D5DB;">
-                  ${buildInner('rgba(0,0,0,.15)')}
-                </div></td>`;
-            } else {
-              const [bg, bdr] = _slotColor(val);
-              const title = _slotTitle(val, maxCombos);
-              html += `<td rowspan="${rs}" style="padding:2px; vertical-align:top;" title="${title}">
-                <div class="slot-cell" data-day="${d}" data-ses="${ses.key}" data-start="${slotStart}" data-combos="${val}"
-                     style="height:${cellH}px; border-radius:6px; background:${bg}; border:2px solid ${bdr};
-                            cursor:pointer; transition:transform .1s, box-shadow .15s;"
-                     onclick="selectSlot(${d},'${ses.key}',${slotStart},${val})"
-                     onmouseenter="this.style.transform='scale(1.04)';this.style.boxShadow='0 2px 8px rgba(0,0,0,.15)'"
-                     onmouseleave="this.style.transform='';this.style.boxShadow=''">
-                  ${buildInner(bdr)}
-                </div></td>`;
-            }
-          }
+    for (let tiet = 1; tiet <= 5; tiet++) {
+      html += `<tr><td style="padding:3px 6px; color:#64748B; font-weight:600; white-space:nowrap;">Tiết ${tiet}</td>`;
+      for (const d of days) {
+        const k = `${d}_${ses.key}_${tiet}`;
+        const val = gridData[k];
+        const endsOk = tiet + dur - 1 <= 5;
+        const span = `tiết ${tiet}${dur > 1 ? '–' + (tiet + dur - 1) : ''}`;
+        if (!endsOk || val === -1 || val === undefined) {
+          html += `<td style="padding:2px;"><div class="slot-off" data-slot="${k}" style="height:32px; border-radius:6px; background:#F1F5F9; border:1px solid #E2E8F0; cursor:not-allowed; opacity:.4;"></div></td>`;
+        } else if (noRooms.has(k)) {
+          html += `<td style="padding:2px;" title="Không còn phòng trống (${span})">
+            <div data-slot="${k}" style="height:32px; border-radius:6px; cursor:not-allowed;
+                        background:repeating-linear-gradient(45deg,#E5E7EB,#E5E7EB 4px,#F3F4F6 4px,#F3F4F6 8px);
+                        border:1px solid #D1D5DB;"></div></td>`;
+        } else {
+          const [bg, bdr] = _slotColor(val);
+          const title = _slotTitle(val, maxCombos) + ` · ${span}`;
+          html += `<td style="padding:2px;" title="${title}">
+            <div class="slot-cell" data-slot="${k}" data-day="${d}" data-ses="${ses.key}" data-start="${tiet}" data-combos="${val}"
+                 style="height:32px; border-radius:6px; background:${bg}; border:2px solid ${bdr};
+                        cursor:pointer; transition:transform .1s, box-shadow .15s;"
+                 onclick="selectSlot(${d},'${ses.key}',${tiet},${val})"
+                 onmouseenter="_hoverSlot(${d},'${ses.key}',${tiet},true)"
+                 onmouseleave="_hoverSlot(${d},'${ses.key}',${tiet},false)"></div></td>`;
         }
-        // Non-first rows: no day cells (occupied by rowspan above)
-        html += `</tr>`;
       }
+      html += `</tr>`;
     }
   }
   html += `</table>`;
   document.getElementById('slotGrid').innerHTML = html;
+}
+
+// Light preview of the tiết a class would occupy when hovering a start cell
+function _hoverSlot(day, ses, start, on) {
+  const dur = parseInt(document.getElementById('regDuration').value) || 1;
+  for (let i = 0; i < dur; i++) {
+    const el = document.querySelector(`[data-slot="${day}_${ses}_${start + i}"]`);
+    if (el) el.style.boxShadow = on ? '0 0 0 2px rgba(3,105,161,.35)' : '';
+  }
 }
 
 async function selectSlot(day, ses, start, combos) {
@@ -1281,14 +1253,17 @@ function _highlightAndBadge(day, ses, start, gridData) {
   const btn   = document.getElementById('regSubmitBtn');
 
   // Clear previous highlights
-  document.querySelectorAll('.slot-cell').forEach(el => {
+  document.querySelectorAll('[data-slot]').forEach(el => {
     el.style.outline = '';
     el.style.transform = '';
   });
 
-  // Highlight selected cell
+  // Highlight the selected class span (all `dur` tiết)
   const sel = document.querySelector(`.slot-cell[data-day="${day}"][data-ses="${ses}"][data-start="${start}"]`);
-  if (sel) sel.style.outline = '3px solid #0369A1';
+  for (let i = 0; i < dur; i++) {
+    const c = document.querySelector(`[data-slot="${day}_${ses}_${start + i}"]`);
+    if (c) c.style.outline = '3px solid #0369A1';
+  }
 
   // Get combos from grid or param
   const key = `${day}_${ses}_${start}`;

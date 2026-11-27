@@ -212,9 +212,7 @@
 <script>
 const _RG_DAYS      = [2,3,4,5,6,7];
 const _RG_DAY_NAMES = {2:'Thứ Hai',3:'Thứ Ba',4:'Thứ Tư',5:'Thứ Năm',6:'Thứ Sáu',7:'Thứ Bảy'};
-const _RG_SLOTS     = [1,3,5];
-const _RG_SLOT_LBL  = {1:'T1–2', 3:'T3–4', 5:'T5'};
-const _RG_SLOT_END  = {1:2, 3:4, 5:5};   // last tiết covered by each slot
+const _RG_TIETS     = [1,2,3,4,5];   // 5 narrow columns per day, one per tiết
 const _RG_GRADE_ST  = {
   10: {bg:'#DBEAFE',bdr:'#93C5FD',txt:'#1D4ED8'},
   11: {bg:'#DCFCE7',bdr:'#86EFAC',txt:'#166534'},
@@ -271,18 +269,16 @@ function _renderGridView() {
   const {rooms, bookings, ext_busy, grade_slots} = _gridData;
   const ses = _gridSession;
 
-  const bookMap   = {};
+  const NT = _RG_TIETS.length;
+  const coverMap  = {};     // room_day_tiet -> booking covering that tiết (earliest first)
   const busyTiet  = {};
   const gradeTiet = {};
 
   bookings.filter(b => b.session === ses).forEach(b => {
-    const bEnd = b.start + b.duration - 1;
-    for (const s of _RG_SLOTS) {
-      // slot s covers tiets s .. _RG_SLOT_END[s]; mark if booking overlaps
-      if (b.start <= _RG_SLOT_END[s] && bEnd >= s) {
-        const key = `${b.room}_${b.day}_${s}`;
-        if (!bookMap[key]) bookMap[key] = b;
-      }
+    const bEnd = Math.min(b.start + b.duration - 1, NT);
+    for (let tt = b.start; tt <= bEnd; tt++) {
+      const key = `${b.room}_${b.day}_${tt}`;
+      if (!coverMap[key]) coverMap[key] = b;
     }
   });
   ext_busy.filter(e => e.session === ses).forEach(e => {
@@ -292,34 +288,31 @@ function _renderGridView() {
     gradeTiet[`${g.room}_${g.day}_${g.tiet}`] = g.grades;
   });
 
-  function isExtBusy(room, day, slotStart) {
-    for (let t = slotStart; t <= _RG_SLOT_END[slotStart]; t++)
-      if (busyTiet[`${room}_${day}_${t}`]) return true;
-    return false;
-  }
-  function gradeRestr(room, day, slotStart) {
-    return gradeTiet[`${room}_${day}_${slotStart}`] || null;
-  }
+  const isBusy = (room, day, tt) => !!busyTiet[`${room}_${day}_${tt}`];
+  const gradeRestr = (room, day, tt) => gradeTiet[`${room}_${day}_${tt}`] || null;
 
   const CH  = 50;
-  const RWP = 14;
-  const NSL = _RG_SLOTS.length;
-  const CWP = ((100 - RWP) / (_RG_DAYS.length * NSL)).toFixed(3);
-  const TD  = `padding:2px 2px;border:1px solid #E2E8F0;`;
+  const RWP = 12;
+  const CWP = ((100 - RWP) / (_RG_DAYS.length * NT)).toFixed(3);
+  const TD  = `padding:2px 1px;border:1px solid #E2E8F0;`;
   const IH  = `height:${CH}px;border-radius:5px;box-sizing:border-box;overflow:hidden;`;
+  const DAY_SEP = 'border-left:2px solid #94A3B8;';
 
-  let h = `<table style="border-collapse:collapse;table-layout:fixed;font-size:.7rem;width:100%;min-width:1200px;">
+  let h = `<table style="border-collapse:collapse;table-layout:fixed;font-size:.7rem;width:100%;min-width:1280px;">
   <colgroup><col style="width:${RWP}%;">`;
-  for (let i = 0; i < _RG_DAYS.length * NSL; i++) h += `<col style="width:${CWP}%;">`;
+  for (let i = 0; i < _RG_DAYS.length * NT; i++) h += `<col style="width:${CWP}%;">`;
   h += `</colgroup><thead><tr>
     <th rowspan="2" style="${_RG_TH}text-align:left;position:sticky;left:0;z-index:5;">Phòng</th>`;
   for (const d of _RG_DAYS)
-    h += `<th colspan="${NSL}" style="${_RG_TH}">${_RG_DAY_NAMES[d]}</th>`;
+    h += `<th colspan="${NT}" style="${_RG_TH}${DAY_SEP}">${_RG_DAY_NAMES[d]}</th>`;
   h += `</tr><tr>`;
   for (const d of _RG_DAYS)
-    for (const s of _RG_SLOTS)
-      h += `<th style="${_RG_TH}top:29px;font-size:.62rem;">${_RG_SLOT_LBL[s]}</th>`;
+    for (const tt of _RG_TIETS)
+      h += `<th style="${_RG_TH}top:29px;font-size:.62rem;padding:3px 0;${tt === 1 ? DAY_SEP : ''}">${tt}</th>`;
   h += `</tr></thead><tbody>`;
+
+  const canAct = _PERM.roomAssign || _PERM.roomSwap;
+  const canClickStudent = _PERM.studentView || _PERM.studentExport;
 
   for (const room of rooms) {
     h += `<tr>
@@ -327,54 +320,66 @@ function _renderGridView() {
                  position:sticky;left:0;z-index:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
           title="${_gesc(room)}">${_gesc(room)}</td>`;
     for (const d of _RG_DAYS) {
-      for (const s of _RG_SLOTS) {
-        const bk  = bookMap[`${room}_${d}_${s}`];
-        const ext = !bk && isExtBusy(room, d, s);
-        const gr  = !bk && !ext && gradeRestr(room, d, s);
+      let tt = 1;
+      while (tt <= NT) {
+        const sep = tt === 1 ? DAY_SEP : '';
+        const bk = coverMap[`${room}_${d}_${tt}`];
         if (bk) {
+          // one merged cell for the class: from this tiết to the class's last tiết (e.g. tiết 1-2 = 2 cells joined)
+          const bEnd = Math.min(bk.start + bk.duration - 1, NT);
+          const span = bEnd - tt + 1;
           const gs = _RG_GRADE_ST[bk.grade] || {bg:'#F1F5F9',bdr:'#CBD5E1',txt:'#475569'};
-          const canClickStudent = _PERM.studentView || _PERM.studentExport;
           const studentClick = canClickStudent ? `onclick="openStudentListModal(${bk.class_id},event)"` : '';
           const hoverEffect  = canClickStudent ? `onmouseenter="this.style.filter='brightness(.94)'" onmouseleave="this.style.filter=''"` : '';
           const cursorStyle  = canClickStudent ? 'cursor:pointer;' : '';
           const deleteBtn    = _PERM.roomAssign
-            ? `<button onclick="deleteGridClass(${bk.class_id},event)" style="position:absolute;top:1px;right:2px;background:none;border:none;cursor:pointer;color:#DC2626;font-size:.68rem;padding:0;line-height:1;" title="Gỡ phòng">✕</button>`
+            ? `<button onclick="deleteGridClass(${bk.class_id},event)" style="position:absolute;top:1px;right:2px;background:none;border:none;cursor:pointer;color:#DC2626;font-size:.66rem;padding:0;line-height:1;" title="Gỡ phòng">✕</button>`
             : '';
-          h += `<td style="${TD}vertical-align:top;">
-            <div style="${IH}background:${gs.bg};border:1.5px solid ${gs.bdr};padding:3px 5px 3px 4px;position:relative;${cursorStyle}transition:filter .12s;"
+          const tip = `K${bk.grade} · ${bk.subject}${bk.chuyen_de ? ' · CĐ: ' + bk.chuyen_de : ''} · ${bk.teacher} · tiết ${bk.start}${bk.duration > 1 ? '–' + (bk.start + bk.duration - 1) : ''}`;
+          const body = span === 1
+            ? `<div style="font-size:.6rem;font-weight:800;color:${gs.txt};text-align:center;margin-top:8px;">K${bk.grade}</div>`
+            : `<div style="font-size:.58rem;font-weight:800;color:${gs.txt};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">K${bk.grade} · ${_gesc(bk.subject)}${bk.chuyen_de ? ' · CĐ: ' + _gesc(bk.chuyen_de) : ''}</div>
+               <div style="font-size:.56rem;color:#374151;line-height:1.3;margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${_gesc(bk.teacher)}</div>`;
+          h += `<td colspan="${span}" style="${TD}${sep}vertical-align:top;" title="${_gesc(tip)}">
+            <div style="${IH}background:${gs.bg};border:1.5px solid ${gs.bdr};padding:3px 4px;position:relative;${cursorStyle}transition:filter .12s;"
                  ${studentClick} ${hoverEffect}>
-              <div style="font-size:.58rem;font-weight:800;color:${gs.txt};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">K${bk.grade} · ${_gesc(bk.subject)}${bk.chuyen_de ? ' · CĐ: ' + _gesc(bk.chuyen_de) : ''}</div>
-              <div style="font-size:.56rem;color:#374151;line-height:1.3;margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${_gesc(bk.teacher)}</div>
-              ${deleteBtn}
+              ${body}${deleteBtn}
             </div></td>`;
-        } else if (ext) {
-          h += `<td style="${TD}">
+          tt = bEnd + 1;
+          continue;
+        }
+        if (isBusy(room, d, tt)) {
+          // merge consecutive busy tiếts into one cell
+          let e = tt;
+          while (e + 1 <= NT && isBusy(room, d, e + 1) && !coverMap[`${room}_${d}_${e + 1}`]) e++;
+          h += `<td colspan="${e - tt + 1}" style="${TD}${sep}" title="Phòng bận · tiết ${tt}${e > tt ? '–' + e : ''}">
             <div style="${IH}background:repeating-linear-gradient(45deg,#E5E7EB,#E5E7EB 4px,#F3F4F6 4px,#F3F4F6 8px);
                           display:flex;align-items:center;justify-content:center;">
               <span style="font-size:.56rem;color:#6B7280;font-weight:700;">Bận</span>
             </div></td>`;
-        } else {
-          const grChip = gr
-            ? `<div style="font-size:.5rem;color:#6D28D9;font-weight:700;background:#EDE9FE;border-radius:3px;padding:0 3px;line-height:1.5;margin-bottom:1px;">K${gr.split(',').join('+')}</div>`
-            : '';
-          const canAct = _PERM.roomAssign || _PERM.roomSwap;
-          if (canAct) {
-            const slotLabel = _PERM.roomAssign ? '+ Xếp lớp' : '⇄ Đổi lớp';
-            h += `<td style="${TD}">
-              <div class="grid-slot" data-room="${_gesc(room)}" data-day="${d}" data-session="${ses}" data-start="${s}"
-                   onclick="openRegisterModal(this)"
-                   style="${IH}background:#F0FDF4;border:1.5px dashed #86EFAC;cursor:pointer;
-                          display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;transition:background .1s;"
-                   onmouseenter="this.style.background='#DCFCE7'" onmouseleave="this.style.background='#F0FDF4'">
-                ${grChip}<span style="font-size:.55rem;color:#94A3B8;">${slotLabel}</span>
-              </div></td>`;
-          } else {
-            h += `<td style="${TD}">
-              <div style="${IH}background:#FAFAFA;display:flex;align-items:center;justify-content:center;">
-                ${grChip}
-              </div></td>`;
-          }
+          tt = e + 1;
+          continue;
         }
+        // free tiết: one narrow cell per tiết
+        const gr = gradeRestr(room, d, tt);
+        const grChip = gr
+          ? `<div style="font-size:.48rem;color:#6D28D9;font-weight:700;background:#EDE9FE;border-radius:3px;padding:0 2px;line-height:1.5;margin-bottom:1px;white-space:nowrap;">K${gr.split(',').join('+')}</div>`
+          : '';
+        const grTip = gr ? ` · chỉ khối ${gr.split(',').join(', ')}` : '';
+        if (canAct) {
+          h += `<td style="${TD}${sep}" title="${_PERM.roomAssign ? 'Xếp lớp' : 'Đổi lớp sang phòng này'} · tiết ${tt}${grTip}">
+            <div class="grid-slot" data-room="${_gesc(room)}" data-day="${d}" data-session="${ses}" data-start="${tt}"
+                 onclick="openRegisterModal(this)"
+                 style="${IH}background:#F0FDF4;border:1.5px dashed #86EFAC;cursor:pointer;
+                        display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;transition:background .1s;"
+                 onmouseenter="this.style.background='#DCFCE7'" onmouseleave="this.style.background='#F0FDF4'">
+              ${grChip}<span style="font-size:.7rem;color:#94A3B8;line-height:1;">${_PERM.roomAssign ? '+' : '⇄'}</span>
+            </div></td>`;
+        } else {
+          h += `<td style="${TD}${sep}" title="Trống · tiết ${tt}${grTip}">
+            <div style="${IH}background:#FAFAFA;display:flex;align-items:center;justify-content:center;">${grChip}</div></td>`;
+        }
+        tt++;
       }
     }
     h += `</tr>`;
@@ -502,7 +507,7 @@ function openRegisterModal(cell) {
   };
   const SES = {morning:'Sáng', afternoon:'Chiều'};
   document.getElementById('regModalSlotInfo').textContent =
-    `${_gesc(_regCtx.room)}  ·  ${_RG_DAY_NAMES[_regCtx.day]} ${SES[_regCtx.session]} ${_RG_SLOT_LBL[_regCtx.start]}`;
+    `${_gesc(_regCtx.room)}  ·  ${_RG_DAY_NAMES[_regCtx.day]} ${SES[_regCtx.session]} · tiết ${_regCtx.start}`;
   // Update modal title based on mode
   const titleEl = document.querySelector('#modalRegisterClass .modal-title');
   if (titleEl) {

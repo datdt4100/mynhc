@@ -8420,10 +8420,9 @@ def _declined_cases(class_id=None):
     return out
 
 
-@app.route("/admin/adjustment/confirmations")
-@admin_required
-def admin_adjustment_confirmations():
-    """GĐ3 dashboard: admin-added registrations and the student's answer (accepted / pending / declined)."""
+def _confirmation_items():
+    """GĐ3: admin-added / GVCN-proposed registrations and the student's answer (pending / accepted / declined),
+    sorted pending → declined → accepted. Returns (items, summary)."""
     with engine.connect() as conn:
         rows = conn.execute(
             select(enrollments.c.student_id, enrollments.c.class_id, enrollments.c.confirm_status,
@@ -8469,7 +8468,73 @@ def admin_adjustment_confirmations():
     summary = {"total": len(items)}
     for k in ("accepted", "pending", "declined"):
         summary[k] = sum(1 for x in items if x["status"] == k)
+    return items, summary
+
+
+@app.route("/admin/adjustment/confirmations")
+@admin_required
+def admin_adjustment_confirmations():
+    """GĐ3 dashboard: admin-added registrations and the student's answer (accepted / pending / declined)."""
+    items, summary = _confirmation_items()
     return jsonify(ok=True, summary=summary, items=items)
+
+
+def _xlsx_styles():
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    thin = Side(style="thin", color="CBD5E1")
+    return dict(hdr_fill=PatternFill("solid", fgColor="1E40AF"), hdr_font=Font(bold=True, color="FFFFFF"),
+                center=Alignment(horizontal="center", vertical="center", wrap_text=True),
+                left=Alignment(horizontal="left", vertical="center", wrap_text=True),
+                border=Border(left=thin, right=thin, top=thin, bottom=thin), bold=Font(bold=True, size=13))
+
+
+def _write_table_sheet(ws, title, headers, rows, widths):
+    """Title row, header row, data rows (bordered), frozen header + autofilter."""
+    st = _xlsx_styles()
+    n = len(headers)
+    ws.append([title]); ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n)
+    ws["A1"].font = st["bold"]; ws["A1"].alignment = st["left"]; ws.row_dimensions[1].height = 24
+    ws.append(headers)
+    for c in ws[2]:
+        c.fill, c.font, c.alignment, c.border = st["hdr_fill"], st["hdr_font"], st["center"], st["border"]
+    for r in rows:
+        ws.append(list(r))
+    for row in ws.iter_rows(min_row=3, max_row=ws.max_row):
+        for c in row:
+            c.border = st["border"]; c.alignment = st["center"] if c.column == 1 else st["left"]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    ws.freeze_panes = "A3"
+    if rows:
+        ws.auto_filter.ref = f"A2:{openpyxl.utils.get_column_letter(n)}{ws.max_row}"
+
+
+@app.route("/admin/adjustment/confirmations/export")
+@admin_required
+def admin_adjustment_confirmations_export():
+    """Excel: 4 sheets matching the 4 filters of the 'Xác nhận học sinh' tab."""
+    items, _ = _confirmation_items()
+    status_label = {"pending": "Chưa xác nhận", "accepted": "Xác nhận học", "declined": "Xác nhận huỷ"}
+    headers = ["STT", "Học sinh", "Lớp", "Môn", "Giáo viên", "Thứ", "Buổi", "Tiết", "Phòng",
+               "Trạng thái", "Nguồn", "GVCN đề xuất", "Thời gian"]
+    widths = [6, 26, 10, 18, 24, 9, 9, 10, 12, 16, 14, 24, 18]
+
+    def row(i, x):
+        tiet = f"{x['start_session']}-{x['end_session']}" if x["end_session"] > x["start_session"] else str(x["start_session"])
+        return [i, x["full_name"], x["home_class"], x["subject"], x["teacher"], x["day_label"], x["session_label"], tiet,
+                x["location"], status_label.get(x["status"], x["status"]),
+                "GVCN đề xuất" if x["source"] == "gvcn" else "Quản trị thêm", x["proposer_name"],
+                str(x["decided_at"] or x["added_at"] or "")[:16]]
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name, key in (("Tất cả", None), ("Chưa xác nhận", "pending"), ("Xác nhận học", "accepted"), ("Xác nhận huỷ", "declined")):
+        sub = [x for x in items if key is None or x["status"] == key]
+        ws = wb.create_sheet(name)
+        _write_table_sheet(ws, f"Xác nhận học sinh — {name} ({len(sub)})", headers,
+                           [row(i, x) for i, x in enumerate(sub, 1)], widths)
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name="xac_nhan_hoc_sinh.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/admin/enrollment/<int:class_id>/students")
@@ -8623,10 +8688,8 @@ def _overlap_pairs(rows, current_class_id=None):
     return pairs
 
 
-@app.route("/admin/adjustment/time-conflicts")
-@admin_required
-def admin_all_time_conflicts():
-    """Overview for GĐ3: every student whose registered classes overlap in time."""
+def _all_time_conflicts():
+    """Every student whose registered classes overlap in time (grade, class, name order)."""
     with engine.connect() as conn:
         sched = conn.execute(
             select(enrollments.c.student_id, classes.c.id.label("class_id"), classes.c.subject,
@@ -8654,7 +8717,36 @@ def admin_all_time_conflicts():
             result.append({"student_id": sid, "full_name": _name_fmt(st.full_name),
                            "class_name": st.class_name or "", "grade": st.grade, "pairs": pairs})
     result.sort(key=lambda r: (r["grade"] or 0, r["class_name"], _fold(r["full_name"])))
-    return jsonify(ok=True, conflict_students=result)
+    return result
+
+
+@app.route("/admin/adjustment/time-conflicts")
+@admin_required
+def admin_all_time_conflicts():
+    """Overview for GĐ3: every student whose registered classes overlap in time."""
+    return jsonify(ok=True, conflict_students=_all_time_conflicts())
+
+
+@app.route("/admin/adjustment/time-conflicts/export")
+@admin_required
+def admin_all_time_conflicts_export():
+    """Excel: one row per overlapping pair of classes (a student with several clashes gets several rows)."""
+    def tiet(b):
+        return f"{b['start_session']}-{b['end_session']}" if b["end_session"] > b["start_session"] else str(b["start_session"])
+    rows, n = [], 0
+    data = _all_time_conflicts()
+    for st in data:
+        for p in st["pairs"]:
+            n += 1
+            rows.append([n, st["full_name"], st["class_name"], st["grade"], p["day_label"], p["session_label"],
+                         p["a"]["subject"], tiet(p["a"]), p["b"]["subject"], tiet(p["b"])])
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Học sinh trùng giờ"
+    _write_table_sheet(ws, f"Học sinh trùng giờ — {len(data)} học sinh, {len(rows)} cặp lớp trùng",
+                       ["STT", "Học sinh", "Lớp", "Khối", "Thứ", "Buổi", "Môn 1", "Tiết môn 1", "Môn 2", "Tiết môn 2"],
+                       rows, [6, 26, 10, 7, 9, 9, 20, 12, 20, 12])
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name="hoc_sinh_trung_gio.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/admin/classes/<int:class_id>/time-conflicts")

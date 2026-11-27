@@ -138,6 +138,49 @@
     </div>
   </div>
 </div>
+<!-- Reschedule modal (2 steps) -->
+<div class="modal fade" id="modalResched" tabindex="-1" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable" style="max-width:640px;">
+    <div class="modal-content" style="border-radius:14px;border:none;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#B45309,#F59E0B);border:none;padding:12px 18px;">
+        <div>
+          <div class="fw-bold text-white" style="font-size:.9rem;"><i class="bi bi-clock-history me-2"></i>Đổi giờ học của lớp</div>
+          <div id="rsSubtitle" style="font-size:.73rem;color:rgba(255,255,255,.9);margin-top:2px;"></div>
+        </div>
+        <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 18px;">
+        <div class="d-flex align-items-center gap-2 mb-3" style="font-size:.74rem;">
+          <span id="rsStep1Tag" class="badge" style="background:#B45309;">1 · Chọn giờ mới</span>
+          <i class="bi bi-chevron-right text-muted"></i>
+          <span id="rsStep2Tag" class="badge" style="background:#E2E8F0;color:#475569;">2 · Xung đột &amp; xác nhận</span>
+        </div>
+        <div id="rsStep1">
+          <div class="p-2 mb-3" style="background:#F8FAFC;border-radius:8px;font-size:.8rem;"><span class="text-muted">Giờ hiện tại:</span> <strong id="rsCurrent"></strong></div>
+          <div class="row g-2">
+            <div class="col-6 col-md-3"><label class="form-label fw-semibold mb-1" style="font-size:.78rem;">Thứ</label>
+              <select id="rsDay" class="form-select form-select-sm">{% for d in [2,3,4,5,6,7] %}<option value="{{ d }}">Thứ {{ d }}</option>{% endfor %}</select></div>
+            <div class="col-6 col-md-3"><label class="form-label fw-semibold mb-1" style="font-size:.78rem;">Buổi</label>
+              <select id="rsSession" class="form-select form-select-sm"><option value="morning">Sáng</option><option value="afternoon">Chiều</option></select></div>
+            <div class="col-6 col-md-3"><label class="form-label fw-semibold mb-1" style="font-size:.78rem;">Thời lượng</label>
+              <select id="rsDur" class="form-select form-select-sm" onchange="_rsFixStart()"><option value="1">1 tiết</option><option value="2">2 tiết</option><option value="4">4 tiết</option></select></div>
+            <div class="col-6 col-md-3"><label class="form-label fw-semibold mb-1" style="font-size:.78rem;">Tiết bắt đầu</label>
+              <select id="rsStart" class="form-select form-select-sm"></select></div>
+          </div>
+          <div class="form-text mt-2" style="font-size:.72rem;">2 tiết bắt đầu từ tiết 1 hoặc 3; 4 tiết bắt đầu từ tiết 1.</div>
+        </div>
+        <div id="rsStep2" style="display:none;"></div>
+        <div id="rsError" class="text-danger mt-3 d-none" style="font-size:.8rem;"></div>
+      </div>
+      <div class="modal-footer" style="padding:10px 18px;gap:8px;">
+        <button class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Huỷ</button>
+        <button class="btn btn-sm btn-outline-secondary d-none" id="rsBackBtn" onclick="_rsBack()"><i class="bi bi-arrow-left me-1"></i>Quay lại</button>
+        <button class="btn btn-sm fw-semibold text-white" style="background:#B45309;" id="rsCheckBtn" onclick="_rsCheck()"><i class="bi bi-search me-1"></i>Kiểm tra</button>
+        <button class="btn btn-sm btn-success fw-semibold d-none" id="rsApplyBtn" onclick="_rsApply()"><i class="bi bi-check2-circle me-1"></i>Xác nhận đổi giờ</button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -274,6 +317,9 @@ function _renderClasses() {
               <button type="button" class="btn btn-sm flex-shrink-0 ms-1" title="Điều chỉnh thông tin lớp"
                       style="width:26px;height:26px;padding:0;border-radius:7px;border:1.5px solid #BFDBFE;background:#EFF6FF;color:#1D4ED8;line-height:1;"
                       onclick="event.stopPropagation(); _openClassEdit(${c.id})"><i class="bi bi-pencil-fill" style="font-size:.7rem;"></i></button>
+              <button type="button" class="btn btn-sm flex-shrink-0 ms-1" title="Đổi giờ học của lớp"
+                      style="width:26px;height:26px;padding:0;border-radius:7px;border:1.5px solid #FDE68A;background:#FFFBEB;color:#B45309;line-height:1;"
+                      onclick="event.stopPropagation(); _openReschedule(${c.id})"><i class="bi bi-clock-history" style="font-size:.7rem;"></i></button>
             </div>
             <div style="font-size:.75rem;color:#64748B;margin-bottom:6px;">
               <i class="bi bi-clock me-1"></i>${slot}
@@ -455,6 +501,82 @@ async function _saveClassEdit() {
     await _refreshClasses();
     showAlert('Đã cập nhật thông tin lớp.', 'success');
   } catch { err.textContent = 'Lỗi kết nối.'; err.classList.remove('d-none'); btn.disabled = false; }
+}
+
+
+/* ── Đổi giờ học: bước 1 chọn giờ → "Kiểm tra" → bước 2 xung đột + xác nhận ── */
+let _rsId = null, _rsCls = null, _rsBody = null;
+const _rsCODE = {teacher: ['bi-person-x-fill', '#B91C1C', '#FEF2F2', '#FECACA', 'Chặn'],
+                 room: ['bi-geo-alt-fill', '#B45309', '#FFFBEB', '#FDE68A', 'Cảnh báo'],
+                 student: ['bi-people-fill', '#B45309', '#FFFBEB', '#FDE68A', 'Cảnh báo'],
+                 slot_rule: ['bi-calendar-x-fill', '#B45309', '#FFFBEB', '#FDE68A', 'Cảnh báo'],
+                 data: ['bi-journal-check', '#1D4ED8', '#EFF6FF', '#BFDBFE', 'Cảnh báo · ghi lại']};
+function _rsFixStart() {
+  const dur = +document.getElementById('rsDur').value, sel = document.getElementById('rsStart'), cur = sel.value;
+  const opts = dur === 1 ? [1, 2, 3, 4] : dur === 2 ? [1, 3] : [1];
+  sel.innerHTML = opts.map(n => `<option value="${n}">Tiết ${n}</option>`).join('');
+  if (opts.includes(+cur)) sel.value = cur;
+}
+function _rsShow(step) {
+  document.getElementById('rsStep1').style.display = step === 1 ? '' : 'none';
+  document.getElementById('rsStep2').style.display = step === 2 ? '' : 'none';
+  document.getElementById('rsCheckBtn').classList.toggle('d-none', step !== 1);
+  document.getElementById('rsBackBtn').classList.toggle('d-none', step !== 2);
+  document.getElementById('rsApplyBtn').classList.toggle('d-none', step !== 2);
+  document.getElementById('rsStep1Tag').style.cssText = step === 1 ? 'background:#B45309' : 'background:#E2E8F0;color:#475569';
+  document.getElementById('rsStep2Tag').style.cssText = step === 2 ? 'background:#B45309' : 'background:#E2E8F0;color:#475569';
+  document.getElementById('rsError').classList.add('d-none');
+}
+async function _openReschedule(classId) {
+  _rsId = classId;
+  const c = _allClasses.find(x => x.id === classId); _rsCls = c;
+  if (!c) return;
+  document.getElementById('rsSubtitle').textContent = `${c.subject || 'Lớp'} · Khối ${c.grade}${c.teacher ? ' · ' + c.teacher : ''}`;
+  document.getElementById('rsCurrent').textContent = `${DAY_NAMES[c.day_of_week] || '?'} ${c.session_type === 'morning' ? 'Sáng' : 'Chiều'} tiết ${c.start_session}${c.duration > 1 ? '–' + (c.start_session + c.duration - 1) : ''}`;
+  document.getElementById('rsDay').value = c.day_of_week; document.getElementById('rsSession').value = c.session_type;
+  document.getElementById('rsDur').value = c.duration; _rsFixStart(); document.getElementById('rsStart').value = c.start_session;
+  _rsShow(1);
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalResched')).show();
+}
+function _rsErr(m) { const e = document.getElementById('rsError'); e.textContent = m; e.classList.remove('d-none'); }
+async function _rsCheck() {
+  _rsBody = {day_of_week: +document.getElementById('rsDay').value, session_type: document.getElementById('rsSession').value,
+             start_session: +document.getElementById('rsStart').value, duration: +document.getElementById('rsDur').value};
+  const btn = document.getElementById('rsCheckBtn'); btn.disabled = true;
+  try {
+    const d = await (await fetch(`/admin/classes/${_rsId}/reschedule/check`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(_rsBody)})).json();
+    if (!d.ok) { _rsErr(d.error || 'Không kiểm tra được.'); return; }
+    const blocked = !d.can_apply;
+    const card = c => { const m = _rsCODE[c.code] || _rsCODE.data, isBlock = c.level === 'block';
+      const col = isBlock ? ['#B91C1C', '#FEF2F2', '#FECACA'] : [m[1], m[2], m[3]];
+      return `<div class="mb-2 p-3" style="border:1.5px solid ${col[2]};background:${col[1]};border-radius:10px;">
+        <div class="d-flex align-items-center gap-2 mb-1"><i class="bi ${m[0]}" style="color:${col[0]};"></i>
+          <strong style="font-size:.84rem;color:${col[0]};">${_ceEsc(c.title)}</strong>
+          <span class="badge ms-auto" style="background:${col[0]};font-size:.62rem;">${isBlock ? 'Chặn' : m[4]}</span></div>
+        <div style="font-size:.78rem;color:#334155;">${_ceEsc(c.detail)}</div>
+        ${c.items && c.items.length ? `<ul class="mb-1 mt-1 ps-3" style="font-size:.74rem;color:#475569;max-height:130px;overflow:auto;">${c.items.map(i => `<li>${_ceEsc(i)}</li>`).join('')}</ul>` : ''}
+        <div class="mt-2 pt-2" style="border-top:1px dashed ${col[2]};font-size:.76rem;"><strong style="color:${col[0]};"><i class="bi bi-lightbulb me-1"></i>Hướng giải quyết:</strong> ${_ceEsc(c.resolution)}</div></div>`; };
+    document.getElementById('rsStep2').innerHTML =
+      `<div class="p-2 mb-3 d-flex align-items-center gap-2" style="background:#F8FAFC;border-radius:8px;font-size:.8rem;">
+        <span class="text-muted">Đổi giờ:</span> <strong>${_ceEsc(d.old)}</strong> <i class="bi bi-arrow-right"></i> <strong style="color:#B45309;">${_ceEsc(d.new)}</strong>
+        <span class="ms-auto text-muted">${d.enrolled} học sinh đang đăng ký</span></div>` +
+      (blocked ? `<div class="alert alert-danger py-2 mb-3" style="font-size:.8rem;"><i class="bi bi-slash-circle-fill me-1"></i><strong>Không thể xác nhận.</strong> Phải điều chỉnh lịch của giáo viên trước, hoặc quay lại chọn giờ khác.</div>` : '') +
+      (d.conflicts.length ? d.conflicts.map(card).join('') : `<div class="p-3" style="background:#F0FDF4;border:1.5px solid #BBF7D0;border-radius:10px;font-size:.82rem;color:#166534;"><i class="bi bi-check-circle-fill me-1"></i>Không phát hiện xung đột. Có thể đổi giờ.</div>`);
+    const ap = document.getElementById('rsApplyBtn'); ap.disabled = blocked;
+    ap.title = blocked ? 'Có xung đột giáo viên — hãy điều chỉnh lịch giáo viên trước' : '';
+    _rsShow(2);
+  } catch { _rsErr('Lỗi kết nối.'); } finally { btn.disabled = false; }
+}
+function _rsBack() { _rsShow(1); }
+async function _rsApply() {
+  const btn = document.getElementById('rsApplyBtn'); btn.disabled = true;
+  try {
+    const d = await (await fetch(`/admin/classes/${_rsId}/reschedule`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(_rsBody)})).json();
+    if (!d.ok) { _rsErr(d.error || 'Không thể đổi giờ.'); btn.disabled = false; return; }
+    bootstrap.Modal.getInstance(document.getElementById('modalResched')).hide();
+    await _refreshClasses();
+    showAlert('Đã đổi giờ học của lớp.' + (d.room_removed ? ' Phòng học đã được gỡ — hãy xếp lại phòng.' : ''), 'success');
+  } catch { _rsErr('Lỗi kết nối.'); btn.disabled = false; }
 }
 
 // reload the data but keep the current grade / subject filters

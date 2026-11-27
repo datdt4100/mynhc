@@ -2096,6 +2096,7 @@ def admin_class_students(class_id):
             "id": class_id,
             "grade": cls.grade,
             "subject": cls.subject or "",
+            "chuyen_de": cls.chuyen_de or "",
             "teacher": _name_fmt(teacher.full_name) if teacher else "",
             "location": cls.location or "",
             "day_of_week": cls.day_of_week,
@@ -2765,6 +2766,7 @@ def student_enroll():
             conflict_info = conn.execute(
                 select(
                     classes.c.subject,
+                    classes.c.chuyen_de,
                     classes.c.day_of_week,
                     classes.c.session_type,
                     classes.c.start_session,
@@ -2776,6 +2778,8 @@ def student_enroll():
                 .where(classes.c.id == conflict.id)
             ).fetchone()
         subject = (conflict_info.subject or conflict_info.subject_group) if conflict_info else f"Lớp {conflict.id}"
+        if conflict_info and conflict_info.chuyen_de:
+            subject += f" (chuyên đề: {conflict_info.chuyen_de})"
         teacher = conflict_info.teacher_name if conflict_info else ""
         return jsonify(
             ok=False,
@@ -5196,6 +5200,7 @@ def admin_room_grid():
             "duration": r.duration,
             "grade": r.grade,
             "subject": r.subject or r.subject_group or "",
+            "chuyen_de": r.chuyen_de or "",
             "teacher": r.teacher_name,
         } for r in rows],
         ext_busy=[{
@@ -5732,6 +5737,215 @@ def admin_class_update(class_id):
                    teacher_id=out.teacher_id, teacher_name=_name_fmt(out.teacher_name) if out.teacher_name else "")
 
 
+# ---------------------------------------------------------------------------
+# Đổi giờ học của lớp (2 bước: kiểm tra → xác nhận)
+# ---------------------------------------------------------------------------
+
+def _slot_text(day, session, start, dur):
+    return f"{day_name(day)} {'Sáng' if session == 'morning' else 'Chiều'} tiết {start}" + (f"–{start + dur - 1}" if dur > 1 else "")
+
+
+def _parse_new_slot(data):
+    """(slot dict, error). Same time rules as creating a class."""
+    try:
+        day = int(data.get("day_of_week")); start = int(data.get("start_session")); dur = int(data.get("duration"))
+    except (TypeError, ValueError):
+        return None, "Vui lòng chọn đủ thứ, tiết bắt đầu và thời lượng."
+    ses = data.get("session_type")
+    if not (2 <= day <= 7):
+        return None, "Thứ phải từ 2 đến 7."
+    if ses not in ("morning", "afternoon"):
+        return None, "Buổi không hợp lệ."
+    if dur not in (1, 2, 4):
+        return None, "Số tiết phải là 1, 2 hoặc 4."
+    if dur == 2 and start not in (1, 3):
+        return None, "2 tiết chỉ được bắt đầu từ tiết 1 hoặc tiết 3."
+    if dur == 4 and start != 1:
+        return None, "4 tiết phải bắt đầu từ tiết 1."
+    if start < 1 or start + dur - 1 > 4:
+        return None, "Tiết kết thúc vượt quá tiết 4."
+    return {"day": day, "session": ses, "start": start, "dur": dur}, None
+
+
+def _reschedule_analysis(conn, cls, new):
+    """Conflicts of moving `cls` to the `new` slot. Each: {code, level: block|warn, title, detail, items, resolution}.
+    Only level 'block' stops the change; everything else is applied with a recorded warning."""
+    end = new["start"] + new["dur"] - 1
+    old_txt = _slot_text(cls.day_of_week, cls.session_type, cls.start_session, cls.duration)
+    new_txt = _slot_text(new["day"], new["session"], new["start"], new["dur"])
+    out = []
+    teacher = conn.execute(select(teachers).where(teachers.c.id == cls.teacher_id)).fetchone() if cls.teacher_id else None
+    pe = _is_pe_subject(cls.subject)
+
+    # 2) Giáo viên bận → chặn cứng
+    if teacher is not None and teacher.cccd != _UNASSIGNED_CCCD:
+        rows = conn.execute(select(classes.c.id, classes.c.grade, classes.c.subject, classes.c.chuyen_de, classes.c.day_of_week,
+                                   classes.c.session_type, classes.c.start_session, classes.c.duration)
+                            .where(and_(classes.c.teacher_id == teacher.id, classes.c.id != cls.id,
+                                        _slot_overlap(new["day"], new["session"], new["start"], end)))).fetchall()
+        if pe:
+            rows = [r for r in rows if not _is_pe_subject(r.subject)]
+        if rows:
+            out.append({"code": "teacher", "level": "block", "title": "Giáo viên đã có lớp khác trong khung giờ mới",
+                        "detail": f"{_name_fmt(teacher.full_name)} đang dạy {len(rows)} lớp trùng với {new_txt}.",
+                        "items": [f"Lớp #{r.id} · K{r.grade} · {r.subject or ''}{(' (CĐ: ' + r.chuyen_de + ')') if r.chuyen_de else ''} · {_slot_text(r.day_of_week, r.session_type, r.start_session, r.duration)}" for r in rows],
+                        "resolution": "Không thể đổi giờ. Hãy điều chỉnh lịch của giáo viên này trước (đổi giờ/đổi giáo viên của lớp đang trùng), hoặc chọn khung giờ khác."})
+
+    # 3) Phòng không dùng được → cảnh báo, gỡ phòng
+    room_removed = False
+    if cls.location:
+        all_rooms, unavailable = _available_rooms(conn, new["day"], new["session"], new["start"], new["dur"],
+                                                  cls.grade, cls.subject, exclude_class_id=cls.id)
+        if cls.location not in all_rooms or cls.location in unavailable:
+            room_removed = True
+            out.append({"code": "room", "level": "warn", "title": "Phòng hiện tại không dùng được ở khung giờ mới",
+                        "detail": f"Phòng {cls.location}: " + (unavailable.get(cls.location) or "không có trong danh sách phòng") + f" ({new_txt}).",
+                        "items": [],
+                        "resolution": "Khi xác nhận, hệ thống sẽ gỡ phòng khỏi lớp. Quản trị viên cần xếp phòng lại sau."})
+
+    # Enrolled students
+    members = conn.execute(select(students.c.id, students.c.full_name, students.c.class_name,
+                                  enrollments.c.confirm_status)
+                           .select_from(students.join(enrollments, enrollments.c.student_id == students.c.id))
+                           .where(enrollments.c.class_id == cls.id)
+                           .order_by(students.c.class_name, students.c.full_name)).fetchall()
+    sids = [m.id for m in members]
+    name_of = {m.id: m for m in members}
+
+    # 1) Học sinh trùng giờ → cảnh báo, giữ nguyên
+    clash = {}
+    for i in range(0, len(sids), 500):
+        for r in conn.execute(select(enrollments.c.student_id, classes.c.id.label("cid"), classes.c.subject, classes.c.chuyen_de,
+                                     classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
+                                     classes.c.duration)
+                              .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id))
+                              .where(and_(enrollments.c.student_id.in_(sids[i:i + 500]), classes.c.id != cls.id,
+                                          _slot_overlap(new["day"], new["session"], new["start"], end)))).fetchall():
+            clash.setdefault(r.student_id, []).append(r)
+    if clash:
+        items = []
+        for sid in sorted(clash, key=lambda x: (name_of[x].class_name or "", _fold(name_of[x].full_name))):
+            m = name_of[sid]
+            for r in clash[sid]:
+                items.append(f"{_name_fmt(m.full_name)} ({m.class_name or '—'}) trùng với {r.subject or 'môn khác'}{(' (CĐ: ' + r.chuyen_de + ')') if r.chuyen_de else ''} · {_slot_text(r.day_of_week, r.session_type, r.start_session, r.duration)}")
+        out.append({"code": "student", "level": "warn", "count": len(clash),
+                    "title": f"{len(clash)} học sinh sẽ bị trùng giờ",
+                    "detail": f"Các em đã đăng ký lớp khác trùng với {new_txt}.",
+                    "items": items,
+                    "resolution": "Giữ nguyên học sinh trong lớp. Các em sẽ hiện ở tab “Học sinh trùng giờ” (Giai đoạn 3) để quản trị viên xử lý từng trường hợp."})
+
+    # 4) Khung giờ ngoài quy định của môn
+    teacher_group = teacher.subject_group if teacher is not None and teacher.cccd != _UNASSIGNED_CCCD else None
+    if teacher_group:
+        sg = _get_subj_grp_setting(conn, teacher_group)
+        if sg.get("schedule_type") == "custom":
+            free = {(r.day_of_week, r.session_type, r.tiet): r.free_grades for r in conn.execute(
+                select(subject_group_slots).where(subject_group_slots.c.subject_group == teacher_group)).fetchall()}
+            bad = [t for t in range(new["start"], end + 1)
+                   if str(cls.grade) not in [x.strip() for x in (free.get((new["day"], new["session"], t), "") or "").split(",")]]
+            if bad:
+                out.append({"code": "slot_rule", "level": "warn", "title": "Khung giờ mới nằm ngoài lịch trống của tổ bộ môn",
+                            "detail": f"Tổ {teacher_group} không đăng ký trống khối {cls.grade} ở tiết {', '.join(map(str, bad))} ({new_txt}).",
+                            "items": [],
+                            "resolution": "Vẫn cho đổi giờ nếu bạn xác nhận. Hệ thống ghi nhận lớp nằm ngoài lịch trống của tổ."})
+    enforced = conn.execute(select(subject_schedule_settings.c.schedule_enforced)
+                            .where(subject_schedule_settings.c.subject == (cls.subject or ""))).fetchone()
+    if enforced and enforced.schedule_enforced and members:
+        allowed = {}
+        for r in conn.execute(select(class_subject_slots.c.class_name, class_subject_slots.c.day_of_week,
+                                     class_subject_slots.c.session_type, class_subject_slots.c.start_session)
+                              .where(class_subject_slots.c.subject == cls.subject)).fetchall():
+            allowed.setdefault(r.class_name, set()).add((r.day_of_week, r.session_type, r.start_session))
+        old_key = (cls.day_of_week, cls.session_type, cls.start_session)
+        new_key = (new["day"], new["session"], new["start"])
+        hit = [m for m in members if old_key in allowed.get(m.class_name, set()) and new_key not in allowed.get(m.class_name, set())]
+        if hit:
+            out.append({"code": "slot_rule", "level": "warn", "count": len(hit),
+                        "title": f"{len(hit)} học sinh sẽ nằm ngoài khung giờ môn được phép của lớp chủ nhiệm",
+                        "detail": f"Môn {cls.subject} đang bật “ép lịch”: khung giờ mới không nằm trong khung đã gán cho lớp chủ nhiệm của các em.",
+                        "items": [f"{_name_fmt(m.full_name)} ({m.class_name})" for m in hit],
+                        "resolution": "Giữ nguyên học sinh trong lớp. Nếu cần, cập nhật khung giờ của lớp chủ nhiệm cho môn này."})
+
+    # 5) Dữ liệu đã chốt → cảnh báo + ghi lại
+    acc = sum(1 for m in members if m.confirm_status == "accepted")
+    pend = sum(1 for m in members if m.confirm_status == "pending")
+    if members or cls.is_published or cls.phase3_published:
+        phase = "Giai đoạn 2" if get_setting("student_reg_open", "0") == "1" else (
+                "Giai đoạn 3" if get_setting("supplement_reg_open", "0") == "1" else "không có giai đoạn đăng ký nào đang mở")
+        items = [f"{len(members)} học sinh đang đăng ký lớp này ({acc} đã xác nhận tham gia, {pend} đang chờ xác nhận)." if members else "Lớp chưa có học sinh đăng ký.",
+                 f"Đang mở: {phase}. Lớp " + ("đang mở đăng ký" if (cls.is_published or cls.phase3_published) else "chưa mở đăng ký") + "."]
+        out.append({"code": "data", "level": "warn", "title": "Thay đổi ảnh hưởng đến dữ liệu đã đăng ký",
+                    "detail": f"Giờ học đổi từ {old_txt} sang {new_txt}.", "items": items,
+                    "resolution": "Hệ thống ghi lại: nhật ký quản trị, nhật ký giáo viên và mục “Lớp đổi giờ” trong lịch sử của từng học sinh trong lớp."})
+    return {"conflicts": out, "room_removed": room_removed, "members": [m.id for m in members],
+            "old_txt": old_txt, "new_txt": new_txt}
+
+
+@app.route("/admin/classes/<int:class_id>/reschedule/check", methods=["POST"])
+@admin_required
+def admin_class_reschedule_check(class_id):
+    """Bước 1 → 2: kiểm tra giờ học mới, trả về các xung đột và hướng giải quyết (không ghi gì)."""
+    new, err = _parse_new_slot(request.get_json(force=True, silent=True) or {})
+    if err:
+        return jsonify(ok=False, error=err)
+    with engine.connect() as conn:
+        cls = conn.execute(select(classes).where(classes.c.id == class_id)).fetchone()
+        if not cls:
+            return jsonify(ok=False, error="Không tìm thấy lớp."), 404
+        if (new["day"], new["session"], new["start"], new["dur"]) == (cls.day_of_week, cls.session_type, cls.start_session, cls.duration):
+            return jsonify(ok=False, error="Giờ học mới trùng với giờ học hiện tại.")
+        res = _reschedule_analysis(conn, cls, new)
+    blocked = any(c["level"] == "block" for c in res["conflicts"])
+    return jsonify(ok=True, old=res["old_txt"], new=res["new_txt"], conflicts=res["conflicts"],
+                   can_apply=not blocked, enrolled=len(res["members"]))
+
+
+@app.route("/admin/classes/<int:class_id>/reschedule", methods=["POST"])
+@admin_required
+def admin_class_reschedule(class_id):
+    """Bước 2: áp dụng đổi giờ. Kiểm tra lại ở server; xung đột loại 'block' (giáo viên bận) luôn bị từ chối."""
+    new, err = _parse_new_slot(request.get_json(force=True, silent=True) or {})
+    if err:
+        return jsonify(ok=False, error=err)
+    with engine.begin() as conn:
+        cls = conn.execute(select(classes).where(classes.c.id == class_id)).fetchone()
+        if not cls:
+            return jsonify(ok=False, error="Không tìm thấy lớp."), 404
+        if (new["day"], new["session"], new["start"], new["dur"]) == (cls.day_of_week, cls.session_type, cls.start_session, cls.duration):
+            return jsonify(ok=False, error="Giờ học mới trùng với giờ học hiện tại.")
+        res = _reschedule_analysis(conn, cls, new)
+        blockers = [c for c in res["conflicts"] if c["level"] == "block"]
+        if blockers:
+            return jsonify(ok=False, error="Không thể đổi giờ: " + blockers[0]["title"] + ". Hãy điều chỉnh lịch của giáo viên trước.",
+                           conflicts=res["conflicts"]), 409
+        values = dict(day_of_week=new["day"], session_type=new["session"], start_session=new["start"], duration=new["dur"])
+        if res["room_removed"]:
+            values["location"] = None
+        conn.execute(update(classes).where(classes.c.id == class_id).values(**values))
+        ts = now_vn()
+        warn_codes = sorted({c["code"] for c in res["conflicts"]})
+        detail = f"#{class_id} K{cls.grade} {cls.subject or ''}: {res['old_txt']} → {res['new_txt']}"
+        if res["room_removed"]:
+            detail += f"; gỡ phòng {cls.location}"
+        if warn_codes:
+            detail += " (cảnh báo: " + ", ".join({"room": "phòng", "student": "học sinh trùng giờ", "slot_rule": "ngoài khung môn", "data": "dữ liệu đã đăng ký"}[c] for c in warn_codes) + ")"
+        _log_admin_action(conn, "reschedule_class", detail, class_id=class_id)
+        teacher = conn.execute(select(teachers).where(teachers.c.id == cls.teacher_id)).fetchone() if cls.teacher_id else None
+        if teacher is not None and teacher.cccd != _UNASSIGNED_CCCD:
+            new_row = type("R", (), dict(day_of_week=new["day"], session_type=new["session"], start_session=new["start"],
+                                         duration=new["dur"], grade=cls.grade, subject=cls.subject))()
+            conn.execute(insert(teacher_class_log).values(teacher_id=teacher.id, class_id=class_id, action="M",
+                                                          slot=_cls_slot(new_row), ts=ts))
+        if res["members"]:
+            note = f"admin: {res['old_txt']} → {res['new_txt']}"
+            conn.execute(insert(student_enroll_log), [
+                {"student_id": sid, "class_id": class_id, "action": "T", "ts": ts, "note": note} for sid in res["members"]])
+    _counts_cache_invalidate()
+    _bump(event_type="class_update", grade=cls.grade)
+    return jsonify(ok=True, room_removed=res["room_removed"], students=len(res["members"]))
+
+
+
 @app.route("/admin/classes/import-template")
 @admin_required
 def admin_import_classes_template():
@@ -6030,6 +6244,7 @@ def api_admin_merge_options(class_id):
             "id": base.id,
             "grade": base.grade,
             "subject": base.subject or "",
+            "chuyen_de": base.chuyen_de or "",
             "subject_group": base_subject_group or "",
             "day_of_week": base.day_of_week,
             "session_type": base.session_type,
@@ -6275,6 +6490,7 @@ def admin_classes_available_for_slot():
     return jsonify(ok=True, classes=[
         {"id": r.id, "teacher": r.teacher_name,
          "subject": r.subject_group or r.subject or "",
+         "chuyen_de": r.chuyen_de or "",
          "grade": r.grade,
          "enrolled": enrolled_map.get(r.id, 0),
          "max_capacity": r.max_capacity}
@@ -6969,6 +7185,7 @@ def _build_class_schedule_grid(conn):
                 "id": c.id,
                 "grade": c.grade,
                 "subject": c.subject_group or c.subject or "",
+                "chuyen_de": c.chuyen_de or "",
                 "teacher": c.teacher_name,
                 "location": c.location or "",
                 "enrollment": enrollment_counts.get(c.id, 0),
@@ -8309,6 +8526,7 @@ def api_admin_student_schedule(student_id):
                 classes.c.start_session,
                 classes.c.duration,
                 classes.c.subject,
+                classes.c.chuyen_de,
                 classes.c.location,
                 teachers.c.full_name.label("teacher_name"),
                 teachers.c.subject_group,
@@ -8326,6 +8544,7 @@ def api_admin_student_schedule(student_id):
             "enrollment_id": e.enrollment_id,
             "class_id": e.class_id,
             "subject": e.subject or e.subject_group or "—",
+            "chuyen_de": e.chuyen_de or "",
             "teacher": _name_fmt(e.teacher_name),
             "grade": e.grade,
             "day_of_week": e.day_of_week,
@@ -8433,7 +8652,7 @@ def _confirmation_items():
                    enrollments.c.enrolled_at, enrollments.c.confirm_at, enrollments.c.proposed_by_teacher_id,
                    _gv.c.full_name.label("proposer_name"),
                    students.c.full_name, students.c.class_name.label("home_class"),
-                   classes.c.subject, classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
+                   classes.c.subject, classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
                    classes.c.duration, classes.c.location, teachers.c.full_name.label("teacher_name"),
                    teachers.c.subject_group)
             .select_from(enrollments.join(students, students.c.id == enrollments.c.student_id)
@@ -8444,14 +8663,15 @@ def _confirmation_items():
         ).fetchall()
         declined = _declined_cases()
         cls_info = {c.id: c for c in conn.execute(
-            select(classes.c.id, classes.c.subject, classes.c.day_of_week, classes.c.session_type,
+            select(classes.c.id, classes.c.subject, classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type,
                    classes.c.start_session, classes.c.duration, classes.c.location,
                    teachers.c.full_name.label("teacher_name"), teachers.c.subject_group)
             .select_from(classes.outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
             .where(classes.c.id.in_([d["class_id"] for d in declined] or [0]))).fetchall()}
 
     def slot(c):
-        return {"subject": c.subject or c.subject_group or "—", "teacher": _name_fmt(c.teacher_name) if c.teacher_name else "",
+        return {"subject": c.subject or c.subject_group or "—", "chuyen_de": c.chuyen_de or "",
+                "teacher": _name_fmt(c.teacher_name) if c.teacher_name else "",
                 "day_label": day_name(c.day_of_week), "session_label": "Sáng" if c.session_type == "morning" else "Chiều",
                 "start_session": c.start_session, "end_session": c.start_session + c.duration - 1,
                 "location": c.location or ""}
@@ -8519,13 +8739,13 @@ def admin_adjustment_confirmations_export():
     """Excel: 4 sheets matching the 4 filters of the 'Xác nhận học sinh' tab."""
     items, _ = _confirmation_items()
     status_label = {"pending": "Chưa xác nhận", "accepted": "Xác nhận học", "declined": "Xác nhận huỷ"}
-    headers = ["STT", "Học sinh", "Lớp", "Môn", "Giáo viên", "Thứ", "Buổi", "Tiết", "Phòng",
+    headers = ["STT", "Học sinh", "Lớp", "Môn", "Chuyên đề", "Giáo viên", "Thứ", "Buổi", "Tiết", "Phòng",
                "Trạng thái", "Nguồn", "GVCN đề xuất", "Thời gian"]
-    widths = [6, 26, 10, 18, 24, 9, 9, 10, 12, 16, 14, 24, 18]
+    widths = [6, 26, 10, 18, 20, 24, 9, 9, 10, 12, 16, 14, 24, 18]
 
     def row(i, x):
         tiet = f"{x['start_session']}-{x['end_session']}" if x["end_session"] > x["start_session"] else str(x["start_session"])
-        return [i, x["full_name"], x["home_class"], x["subject"], x["teacher"], x["day_label"], x["session_label"], tiet,
+        return [i, x["full_name"], x["home_class"], x["subject"], x.get("chuyen_de") or "", x["teacher"], x["day_label"], x["session_label"], tiet,
                 x["location"], status_label.get(x["status"], x["status"]),
                 "GVCN đề xuất" if x["source"] == "gvcn" else "Quản trị thêm", x["proposer_name"],
                 str(x["decided_at"] or x["added_at"] or "")[:16]]
@@ -8591,7 +8811,7 @@ def _admin_enroll_student(cls, student, allow_conflict=False, proposed_by=None):
             return False, "Đã đăng ký lớp này", False
     conflict = _time_conflict(student.id, cls._mapping)
     if conflict is not None and not allow_conflict:
-        return False, (f"Trùng lịch với môn {conflict.subject or ''} "
+        return False, (f"Trùng lịch với môn {conflict.subject or ''}{(' (chuyên đề: ' + conflict.chuyen_de + ')') if conflict.chuyen_de else ''} "
                        f"({day_name(conflict.day_of_week)} {session_label(conflict.session_type, conflict.start_session, conflict.duration)})"), False
     with _get_class_lock(cls.id):
         with engine.begin() as conn:
@@ -8674,7 +8894,7 @@ def admin_class_add_student(class_id):
 def _overlap_pairs(rows, current_class_id=None):
     """Every pair of one student's classes that share a day/session and overlap in periods."""
     def brief(r):
-        return {"class_id": r.class_id, "subject": r.subject or r.subject_group or "—",
+        return {"class_id": r.class_id, "subject": r.subject or r.subject_group or "—", "chuyen_de": r.chuyen_de or "",
                 "start_session": r.start_session, "end_session": r.start_session + r.duration - 1,
                 "current": r.class_id == current_class_id}
     pairs = []
@@ -8696,7 +8916,7 @@ def _all_time_conflicts():
     """Every student whose registered classes overlap in time (grade, class, name order)."""
     with engine.connect() as conn:
         sched = conn.execute(
-            select(enrollments.c.student_id, classes.c.id.label("class_id"), classes.c.subject,
+            select(enrollments.c.student_id, classes.c.id.label("class_id"), classes.c.subject, classes.c.chuyen_de,
                    classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
                    classes.c.duration, teachers.c.subject_group)
             .join(classes, classes.c.id == enrollments.c.class_id)
@@ -8742,8 +8962,9 @@ def admin_all_time_conflicts_export():
     for st in data:
         for p in st["pairs"]:
             n += 1
+            _lab = lambda b: b["subject"] + (f" (CĐ: {b['chuyen_de']})" if b.get("chuyen_de") else "")
             rows.append([n, st["full_name"], st["class_name"], st["grade"], p["day_label"], p["session_label"],
-                         p["a"]["subject"], tiet(p["a"]), p["b"]["subject"], tiet(p["b"])])
+                         _lab(p["a"]), tiet(p["a"]), _lab(p["b"]), tiet(p["b"])])
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Học sinh trùng giờ"
     _write_table_sheet(ws, f"Học sinh trùng giờ — {len(data)} học sinh, {len(rows)} cặp lớp trùng",
                        ["STT", "Học sinh", "Lớp", "Khối", "Thứ", "Buổi", "Môn 1", "Tiết môn 1", "Môn 2", "Tiết môn 2"],
@@ -8770,7 +8991,7 @@ def admin_class_time_conflicts(class_id):
         sched = []
         for i in range(0, len(sid_list), 500):
             sched += conn.execute(
-                select(enrollments.c.student_id, classes.c.id.label("class_id"), classes.c.subject,
+                select(enrollments.c.student_id, classes.c.id.label("class_id"), classes.c.subject, classes.c.chuyen_de,
                        classes.c.day_of_week, classes.c.session_type, classes.c.start_session,
                        classes.c.duration, teachers.c.subject_group)
                 .join(classes, classes.c.id == enrollments.c.class_id)
@@ -8782,7 +9003,7 @@ def admin_class_time_conflicts(class_id):
         per_student.setdefault(r.student_id, []).append(r)
 
     def brief(r):
-        return {"class_id": r.class_id, "subject": r.subject or r.subject_group or "—",
+        return {"class_id": r.class_id, "subject": r.subject or r.subject_group or "—", "chuyen_de": r.chuyen_de or "",
                 "start_session": r.start_session, "end_session": r.start_session + r.duration - 1,
                 "current": r.class_id == class_id}
 
@@ -8895,9 +9116,9 @@ def admin_class_add_students_upload(class_id):
 # Activity log APIs
 # ---------------------------------------------------------------------------
 
-_ACTION_LABEL = {'A': 'Phân công', 'U': 'Gỡ bỏ (đổi GV)', 'C': 'Tạo lớp', 'D': 'Xóa lớp'}
+_ACTION_LABEL = {'A': 'Phân công', 'U': 'Gỡ bỏ (đổi GV)', 'C': 'Tạo lớp', 'D': 'Xóa lớp', 'M': 'Đổi giờ lớp'}
 _ENROLL_LABEL = {'A': 'Đăng ký', 'D': 'Hủy đăng ký', 'Y': 'Xác nhận tham gia', 'N': 'Từ chối tham gia',
-                 'W': 'GVCN thu hồi đề xuất'}
+                 'W': 'GVCN thu hồi đề xuất', 'T': 'Lớp đổi giờ'}
 
 def _decode_slot(slot: str) -> str:
     """Decode compact slot 'T3S1x2' → 'T3 Sáng T1–2' (ignores extended pipe fields)"""
@@ -8944,6 +9165,7 @@ def admin_teacher_log(teacher_id):
                 classes.c.start_session,
                 classes.c.duration,
                 classes.c.subject,
+                classes.c.chuyen_de,
                 teachers.c.subject_group,
             )
             .outerjoin(classes, teacher_class_log.c.class_id == classes.c.id)
@@ -8971,6 +9193,7 @@ def admin_teacher_log(teacher_id):
             "action":      _ACTION_LABEL.get(r.action, r.action),
             "action_code": r.action,
             "subject":     subject,
+            "chuyen_de":   (r.chuyen_de or "") if r.day_of_week else "",
             "slot":        slot_label,
             "grade":       grade,
             "ts":          r.ts,
@@ -8991,6 +9214,7 @@ def admin_student_log(student_id):
                 classes.c.start_session,
                 classes.c.duration,
                 classes.c.subject,
+                classes.c.chuyen_de,
                 teachers.c.full_name.label("teacher_name"),
                 teachers.c.subject_group,
             )
@@ -9015,6 +9239,7 @@ def admin_student_log(student_id):
             "action":      _ENROLL_LABEL.get(r.action, r.action),
             "action_code": r.action,
             "subject":     subject,
+            "chuyen_de":   r.chuyen_de or "",
             "teacher":     _name_fmt(r.teacher_name) if r.teacher_name else "—",
             "slot":        slot_label,
             "grade":       r.grade,
@@ -9073,6 +9298,7 @@ def admin_diagnose_student(cccd):
             cls_details.append({
                 "id": c.id,
                 "subject": subj_label,
+                "chuyen_de": c.chuyen_de or "",
                 "teacher": _name_fmt(c.teacher_name),
                 "slot": session_label(c.session_type, c.start_session, c.duration) + f" – {day_name(c.day_of_week)}",
                 "count": cnt,
@@ -9125,6 +9351,7 @@ def admin_logs():
                 q.alias()
             )
         ).scalar() or 0
+        page = max(1, min(page, (total + per_page - 1) // per_page or 1))
         rows = conn.execute(q.offset((page - 1) * per_page).limit(per_page)).fetchall()
     total_pages = max(1, (total + per_page - 1) // per_page)
     return render_template("admin/logs.html",
@@ -9132,27 +9359,66 @@ def admin_logs():
                            page=page,
                            total_pages=total_pages,
                            total=total,
-                           action_filter=action_filter)
+                           action_filter=action_filter,
+                           pages=_page_list(page, total_pages))
+
+
+_ACTOR_LABEL = {"student": "Học sinh", "gvcn": "GVCN", "op": "Quản trị lớp học", "admin": "Quản trị viên",
+                "system": "Hệ thống (xoá GV/lớp)", "unknown": "Không xác định (bản ghi cũ)"}
+
+
+def _log_actor_key(action, note):
+    """Who performed a student_enroll_log entry. Keep in sync with _log_actor_sql()."""
+    note = note or ""
+    if action in ("Y", "N"):
+        return "student"
+    if action == "T":
+        return "admin"
+    if action == "W" or note.startswith("gvcn:"):
+        return "gvcn"
+    if note.startswith("op:"):
+        return "op"
+    if note in ("admin", "admin-reset"):
+        return "admin"
+    if note in ("teacher-deleted", "class-deleted"):
+        return "system"
+    if action == "A" or note == "student":
+        return "student"
+    return "unknown"
 
 
 def _log_actor(action, note):
-    """Who performed a student_enroll_log entry (for the admin audit page)."""
-    note = note or ""
-    if action in ("Y", "N"):
-        return "Học sinh"
-    if action == "W":
-        return "GVCN"
-    if note.startswith("gvcn:"):
-        return "GVCN"
-    if note.startswith("op:"):
-        return "Quản trị lớp học"
-    if note in ("admin", "admin-reset"):
-        return "Quản trị viên"
-    if note in ("teacher-deleted", "class-deleted"):
-        return "Hệ thống (xoá GV/lớp)"
-    if action == "A" or note == "student":
-        return "Học sinh"
-    return "Không xác định (bản ghi cũ)"
+    return _ACTOR_LABEL[_log_actor_key(action, note)]
+
+
+def _log_actor_sql(L):
+    """SQL twin of _log_actor_key (so the actor filter works together with pagination)."""
+    from sqlalchemy import case
+    n = func.coalesce(L.c.note, "")
+    return case(
+        (L.c.action.in_(("Y", "N")), "student"),
+        (L.c.action == "T", "admin"),
+        (or_(L.c.action == "W", n.like("gvcn:%")), "gvcn"),
+        (n.like("op:%"), "op"),
+        (n.in_(("admin", "admin-reset")), "admin"),
+        (n.in_(("teacher-deleted", "class-deleted")), "system"),
+        (or_(L.c.action == "A", n == "student"), "student"),
+        else_="unknown")
+
+
+def _page_list(page, total_pages):
+    """[1, 2, '…', p-1, p, p+1, '…', n-1, n] — gaps of a single page are filled instead of elided."""
+    keep = sorted({p for p in (1, 2, page - 1, page, page + 1, total_pages - 1, total_pages) if 1 <= p <= total_pages})
+    out = []
+    for p in keep:
+        if out and isinstance(out[-1], int):
+            gap = p - out[-1]
+            if gap == 2:
+                out.append(out[-1] + 1)
+            elif gap > 2:
+                out.append("…")
+        out.append(p)
+    return out
 
 
 @app.route("/admin/student-logs")
@@ -9164,6 +9430,7 @@ def admin_student_logs():
     action_filter = request.args.get("action", "")
     grade_filter  = request.args.get("grade", type=int)
     q_text        = (request.args.get("q", "") or "").strip()
+    actor_filter  = request.args.get("actor", "")
     L = student_enroll_log
     with engine.connect() as conn:
         base = (select(L.c.id, L.c.action, L.c.ts, L.c.note,
@@ -9180,12 +9447,15 @@ def admin_student_logs():
                               .outerjoin(teachers, classes.c.teacher_id == teachers.c.id)))
         if action_filter in _ENROLL_LABEL:
             base = base.where(L.c.action == action_filter)
+        if actor_filter in _ACTOR_LABEL:
+            base = base.where(_log_actor_sql(L) == actor_filter)
         if grade_filter in (10, 11, 12):
             base = base.where(students.c.grade == grade_filter)
         if q_text:
             like = f"%{q_text}%"
             base = base.where(or_(students.c.full_name.ilike(like), students.c.class_name.ilike(like)))
         total = conn.execute(select(func.count()).select_from(base.subquery())).scalar() or 0
+        page = max(1, min(page, (total + per_page - 1) // per_page or 1))
         rows = conn.execute(base.order_by(L.c.ts.desc(), L.c.id.desc())
                                 .offset((page - 1) * per_page).limit(per_page)).fetchall()
     items = []
@@ -9195,6 +9465,7 @@ def admin_student_logs():
             "student": _name_fmt(r.student_name), "grade": r.student_grade, "sclass": r.student_class,
             "action": r.action, "action_label": _ENROLL_LABEL.get(r.action, r.action),
             "actor": _log_actor(r.action, r.note),
+            "detail": (r.note or "").split(":", 1)[-1].strip() if r.action == "T" else "",
             "subject": (r.subject or r.subject_group or "—") if (r.subject or r.subject_group or has_cls) else "(lớp đã xoá)",
             "chuyen_de": r.chuyen_de,
             "teacher": _name_fmt(r.teacher_name) if r.teacher_name else "",
@@ -9208,7 +9479,8 @@ def admin_student_logs():
     total_pages = max(1, (total + per_page - 1) // per_page)
     return render_template("admin/student_logs.html", items=items, page=page, total_pages=total_pages,
                            total=total, action_filter=action_filter, grade_filter=grade_filter,
-                           q=q_text, labels=_ENROLL_LABEL)
+                           q=q_text, labels=_ENROLL_LABEL, actor_filter=actor_filter, actors=_ACTOR_LABEL,
+                           pages=_page_list(page, total_pages))
 
 
 @app.route("/api/admin/logs/clear", methods=["POST"])

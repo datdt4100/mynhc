@@ -341,7 +341,7 @@ function _renderGridView() {
           h += `<td style="${TD}vertical-align:top;">
             <div style="${IH}background:${gs.bg};border:1.5px solid ${gs.bdr};padding:3px 5px 3px 4px;position:relative;${cursorStyle}transition:filter .12s;"
                  ${studentClick} ${hoverEffect}>
-              <div style="font-size:.58rem;font-weight:800;color:${gs.txt};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">K${bk.grade} · ${_gesc(bk.subject)}</div>
+              <div style="font-size:.58rem;font-weight:800;color:${gs.txt};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">K${bk.grade} · ${_gesc(bk.subject)}${bk.chuyen_de ? ' · CĐ: ' + _gesc(bk.chuyen_de) : ''}</div>
               <div style="font-size:.56rem;color:#374151;line-height:1.3;margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${_gesc(bk.teacher)}</div>
               ${deleteBtn}
             </div></td>`;
@@ -416,7 +416,7 @@ async function loadExistingClasses() {
                           font-size:.65rem;font-weight:800;color:${gs.txt};">K${c.grade}</div>
               <div style="flex:1;min-width:0;">
                 <div style="font-size:.82rem;font-weight:700;color:#0c4a6e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${_gesc(c.teacher)}</div>
-                <div style="font-size:.7rem;color:#64748B;">${_gesc(c.subject)}</div>
+                <div style="font-size:.7rem;color:#64748B;">${_gesc(c.subject)}${c.chuyen_de ? ' · <span style="color:#6D28D9;font-weight:600;">CĐ: ' + _gesc(c.chuyen_de) + '</span>' : ''}</div>
               </div>
               <span style="flex-shrink:0;font-size:.67rem;color:#475569;background:#F1F5F9;border-radius:8px;padding:2px 7px;font-weight:600;white-space:nowrap;">${siSo}</span>
               <i class="bi bi-check-circle-fill" id="echeck_${c.id}" style="color:#0EA5E9;font-size:1rem;display:none;flex-shrink:0;"></i>
@@ -461,7 +461,7 @@ async function loadAssignedClassesForSwap() {
                           font-size:.65rem;font-weight:800;color:${gs.txt};">K${c.grade}</div>
               <div style="flex:1;min-width:0;">
                 <div style="font-size:.82rem;font-weight:700;color:#0c4a6e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${_gesc(c.teacher)}</div>
-                <div style="font-size:.7rem;color:#64748B;">${_gesc(c.subject)}</div>
+                <div style="font-size:.7rem;color:#64748B;">${_gesc(c.subject)}${c.chuyen_de ? ' · <span style="color:#6D28D9;font-weight:600;">CĐ: ' + _gesc(c.chuyen_de) + '</span>' : ''}</div>
                 <div style="font-size:.65rem;color:#7C3AED;font-weight:600;"><i class="bi bi-geo-alt-fill" style="font-size:.6rem;"></i> Phòng: ${_gesc(c.current_room)}</div>
               </div>
               <span style="flex-shrink:0;font-size:.67rem;color:#475569;background:#F1F5F9;border-radius:8px;padding:2px 7px;font-weight:600;white-space:nowrap;">${siSo}</span>
@@ -592,7 +592,7 @@ async function openStudentListModal(classId, e) {
     const ci = data.class_info;
     const SES = {morning:'Sáng', afternoon:'Chiều'};
     document.getElementById('slModalSubtitle').textContent =
-      `K${ci.grade} · ${ci.subject} · ${ci.teacher} · T${ci.day_of_week} ${SES[ci.session_type] || ''} T${ci.start_session}${ci.location ? ' · ' + ci.location : ''}`;
+      `K${ci.grade} · ${ci.subject}${ci.chuyen_de ? ' (CĐ: ' + ci.chuyen_de + ')' : ''} · ${ci.teacher} · T${ci.day_of_week} ${SES[ci.session_type] || ''} T${ci.start_session}${ci.location ? ' · ' + ci.location : ''}`;
     if (!data.students.length) {
       document.getElementById('slEmpty').style.display = '';
       return;

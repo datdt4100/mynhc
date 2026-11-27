@@ -407,7 +407,7 @@ function openDetail(day, slot, ses) {
     const noTime = !c.created_at;
     const enrollPill = `<span class="enroll-pill" id="enroll-pill-${c.id}"><i class="bi bi-people me-1"></i>${c.enrollment}${c.max_capacity ? '/' + c.max_capacity : ''} HS</span>`;
     const escapedTeacher = c.teacher.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-    const assignBtn = `<button class="btn-assign-room" onclick="openRoomAssign(${c.id},'${escapedTeacher}','K${c.grade} ${c.subject}',${c.day_of_week},'${c.session_type}',${c.start_session},${c.duration},${c.location ? "'" + c.location.replace(/\\/g,'\\\\').replace(/'/g,"\\'") + "'" : 'null'})">
+    const assignBtn = `<button class="btn-assign-room" onclick="openRoomAssign(${c.id},'${escapedTeacher}','K${c.grade} ${c.subject}${c.chuyen_de ? " (CĐ: " + c.chuyen_de.replace(/\\/g,"\\\\").replace(/\'/g,"\\\'") + ")" : ""}',${c.day_of_week},'${c.session_type}',${c.start_session},${c.duration},${c.location ? "'" + c.location.replace(/\\/g,'\\\\').replace(/'/g,"\\'") + "'" : 'null'})">
            <i class="bi bi-geo-alt me-1"></i>${c.location ? 'Đổi phòng' : 'Xếp phòng'}
          </button>`;
     const locHtml = c.location
@@ -419,7 +419,7 @@ function openDetail(day, slot, ses) {
         <div class="cls-item-teacher"><i class="bi bi-person-fill me-1" style="font-size:.7rem;opacity:.6;"></i>${c.teacher}</div>
         <div class="cls-item-meta">
           <span class="cls-item-grade-pill">K${c.grade}</span>
-          <span class="cls-item-subj">${c.subject}</span>
+          <span class="cls-item-subj">${c.subject}</span>${c.chuyen_de ? `<span class="cls-item-subj" style="background:#EDE9FE;color:#6D28D9;">CĐ: ${c.chuyen_de}</span>` : ''}
         </div>
         <div class="cls-item-location">${enrollPill}${locHtml}</div>
       </div>

@@ -339,7 +339,7 @@
           </thead>
           <tbody>
             {% for cls in published_classes %}
-            <tr data-search-cls="{{ cls.teacher_name|lower }} {{ (cls.subject or cls.subject_group)|lower }} {{ cls.location|lower if cls.location else '' }}">
+            <tr data-search-cls="{{ cls.teacher_name|lower }} {{ (cls.subject or cls.subject_group)|lower }} {{ (cls.chuyen_de or '')|lower }} {{ cls.location|lower if cls.location else '' }}">
               <td><code style="font-size:.78rem; background:#F1F5F9; padding:2px 6px; border-radius:4px;">#{{ cls.id }}</code></td>
               <td class="fw-semibold" style="white-space:nowrap;">{{ cls.teacher_name | name_fmt }}</td>
               <td>
@@ -386,11 +386,11 @@
                   <i class="bi bi-people me-1"></i>Xem HS
                 </button>
                 <button class="btn btn-sm btn-outline-secondary fw-semibold ms-1" style="font-size:.72rem; border-radius:6px;"
-                        onclick="openReassignModal({{ cls.id }}, '{{ (cls.subject or cls.subject_group or '') | e }}', {{ cls.teacher_id }})">
+                        onclick="openReassignModal({{ cls.id }}, '{{ ((cls.subject or cls.subject_group or '') ~ (' (CĐ: ' ~ cls.chuyen_de ~ ')' if cls.chuyen_de else '')) | e }}', {{ cls.teacher_id }})">
                   <i class="bi bi-arrow-left-right me-1"></i>Đổi GV
                 </button>
                 <button class="btn btn-sm btn-outline-warning fw-semibold ms-1" style="font-size:.72rem; border-radius:6px;"
-                        onclick="openMergeModal({{ cls.id }}, '{{ (cls.subject or cls.subject_group or '') | e }}', {{ cls.grade }}, {{ cls.day_of_week }}, '{{ cls.session_type }}', {{ cls.start_session }}, {{ cls.duration }})">
+                        onclick="openMergeModal({{ cls.id }}, '{{ ((cls.subject or cls.subject_group or '') ~ (' (CĐ: ' ~ cls.chuyen_de ~ ')' if cls.chuyen_de else '')) | e }}', {{ cls.grade }}, {{ cls.day_of_week }}, '{{ cls.session_type }}', {{ cls.start_session }}, {{ cls.duration }})">
                   <i class="bi bi-diagram-2 me-1"></i>Gộp lớp
                 </button>
               </td>
@@ -1195,7 +1195,7 @@ function stuStatusSection(conf) {
         <div><span class="fw-semibold" style="font-size:.84rem;">${_esc(s.full_name)}</span>
           <span class="badge ms-1" style="background:#EFF6FF;color:#0369A1;font-size:.68rem;">${_esc(s.class_name || '—')}</span></div>
         <div class="d-flex flex-wrap gap-1 mt-1">${s.pairs.map(c => {
-          const lbl = x => `${_esc(x.subject)}${x.current ? ' (lớp này)' : ''} tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''}`;
+          const lbl = x => `${_esc(x.subject)}${_esc(_cdTxt(x))}${x.current ? ' (lớp này)' : ''} tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''}`;
           return `<span style="background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;border-radius:6px;padding:1px 8px;font-size:.7rem;">
             <i class="bi bi-exclamation-triangle-fill me-1" style="font-size:.62rem;"></i>${_esc(c.day_label)} ${_esc(c.session_label)}: ${lbl(c.a)} ↔ ${lbl(c.b)}</span>`; }).join('')}</div>
       </div>
@@ -1294,7 +1294,7 @@ async function showStuConflict(studentId, ctx) {
     for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
       const a = items[i], c = items[j];
       if (a.class_id !== c.class_id && a.day_of_week === c.day_of_week && a.session_type === c.session_type && a.start_session <= c.end_session && c.start_session <= a.end_session) {
-        const lbl = x => `${x.subject} (tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''})`;
+        const lbl = x => `${x.subject}${_cdTxt(x)} (tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''})`;
         (clash.get(a.class_id) || clash.set(a.class_id, []).get(a.class_id)).push(lbl(c));
         (clash.get(c.class_id) || clash.set(c.class_id, []).get(c.class_id)).push(lbl(a));
       }
@@ -1303,7 +1303,7 @@ async function showStuConflict(studentId, ctx) {
       const bad = clash.has(c.class_id), cur = c.class_id === _stuClassId;
       return `<tr style="${bad ? 'background:#FEF2F2;' : ''}">
         <td style="${bad ? 'border-left:4px solid #EF4444;' : 'border-left:4px solid transparent;'}">
-          <div class="fw-semibold">${_esc(c.subject)}</div>
+          <div class="fw-semibold">${_esc(c.subject)}${_cdBadge(c.chuyen_de)}</div>
           <div class="d-flex flex-wrap gap-1 mt-1">
             ${cur ? '<span class="badge" style="background:#DBEAFE;color:#1D4ED8;font-size:.64rem;">Lớp đang xem</span>' : ''}
             ${bad ? `<span class="badge" style="background:#FEE2E2;color:#B91C1C;font-size:.64rem;"><i class="bi bi-exclamation-triangle-fill me-1"></i>Trùng giờ với ${_esc([...new Set(clash.get(c.class_id))].join(', '))}</span>` : ''}
@@ -1314,7 +1314,7 @@ async function showStuConflict(studentId, ctx) {
         <td style="${bad ? 'color:#B91C1C;font-weight:700;' : ''}">${c.start_session}${c.end_session > c.start_session ? '–' + c.end_session : ''}</td>
         <td style="color:#64748B;">${_esc(c.location)}</td>
         <td style="text-align:center;">${bad ? `<button class="btn btn-sm fw-semibold" style="border:1.5px solid #EF4444;color:#DC2626;border-radius:8px;font-size:.72rem;white-space:nowrap;"
-              data-eid="${c.enrollment_id}" data-cid="${c.class_id}" data-sid="${studentId}" data-subject="${_esc(c.subject)}"
+              data-eid="${c.enrollment_id}" data-cid="${c.class_id}" data-sid="${studentId}" data-subject="${_esc(c.subject + _cdTxt(c))}"
               onclick="cancelConflictClass(this)"><i class="bi bi-x-circle me-1"></i>Huỷ lớp</button>` : ''}</td></tr>`;
     }).join('');
     const nBad = clash.size;
@@ -1403,7 +1403,7 @@ function renderDetailPane() {
     <table class="sched-table"><thead><tr><th>Môn học</th><th>Giáo viên</th><th>Ngày</th><th>Buổi</th><th>Tiết</th><th>Phòng</th><th style="width:52px;"></th></tr></thead><tbody>`;
   items.forEach(c => {
     html += `<tr id="enroll-row-${c.enrollment_id}">
-      <td class="fw-semibold">${c.subject}</td>
+      <td class="fw-semibold">${c.subject}${_cdBadge(c.chuyen_de)}</td>
       <td>${c.teacher}</td>
       <td style="white-space:nowrap;">${c.day_label}</td>
       <td><span class="badge ${c.session_type==='morning'?'bg-warning text-dark':'bg-primary'}" style="font-size:.68rem;">${c.session_label}</span></td>
@@ -1591,7 +1591,7 @@ function openStudentLog(studentId, studentName) {
         const col = _ENR_COLOR[r.action] || '#64748B';
         html += `<tr style="background:${bg};border-bottom:1px solid #F1F5F9;">
           <td style="padding:7px 8px;"><span style="color:${col};font-weight:600;">${r.action}</span></td>
-          <td style="padding:7px 8px;">${r.subject}</td>
+          <td style="padding:7px 8px;">${r.subject}${_cdBadge(r.chuyen_de)}</td>
           <td style="padding:7px 8px;color:#475569;">${r.teacher}</td>
           <td style="padding:7px 8px;white-space:nowrap;color:#475569;font-size:.78rem;">${r.slot}</td>
           <td style="padding:7px 8px;font-size:.74rem;color:#94A3B8;white-space:nowrap;">${r.ts ? r.ts.slice(0,19) : '—'}</td>
@@ -1919,6 +1919,8 @@ async function confirmMerge() {
 
 const _PHASE = {{ phase }};
 const _esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const _cdBadge = cd => cd ? ` <span class="badge" style="background:#EDE9FE;color:#6D28D9;font-size:.64rem;">${_esc(cd)}</span>` : '';
+const _cdTxt = x => x.chuyen_de ? ` [CĐ: ${x.chuyen_de}]` : '';
 /* ── xác nhận của học sinh (GĐ2 + GĐ3) ── */
 const _CONF_META = {
   pending:  {t: 'Chưa xác nhận', bg: '#FEF3C7', c: '#92400E', i: 'hourglass-split'},
@@ -1989,14 +1991,14 @@ function renderConfirmTable() {
     `<button class="btn btn-sm fw-semibold" style="border-radius:20px;font-size:.74rem;padding:3px 12px;border:1.5px solid ${_confirmFilter === k ? '#10B981' : '#E2E8F0'};background:${_confirmFilter === k ? '#10B981' : '#fff'};color:${_confirmFilter === k ? '#fff' : '#475569'};" onclick="_confirmFilter='${k}';renderConfirmTable()">${l} (${cnt(k)})</button>`).join('');
   const tokens = _foldJs(document.getElementById('confirmSearch').value.trim()).split(/\s+/).filter(Boolean);
   const list = _confirmData.filter(x => (_confirmFilter === 'all' || x.status === _confirmFilter) &&
-    tokens.every(tk => _foldJs(x.full_name + ' ' + x.home_class + ' ' + x.subject).includes(tk)));
+    tokens.every(tk => _foldJs(x.full_name + ' ' + x.home_class + ' ' + x.subject + ' ' + (x.chuyen_de || '')).includes(tk)));
   if (!list.length) { wrap.innerHTML = `<div class="text-center text-muted py-5" style="font-size:.85rem;"><i class="bi bi-inbox" style="font-size:1.6rem;display:block;margin-bottom:6px;"></i>${_confirmData.length ? 'Không có trường hợp phù hợp' : 'Chưa có học sinh nào được quản trị viên thêm vào lớp'}</div>`; return; }
   wrap.innerHTML = `<table class="table admin-table mb-0"><thead><tr><th style="width:44px;">#</th><th>Học sinh</th><th style="width:90px;">Lớp</th><th>Lớp học được thêm</th><th style="width:150px;">Trạng thái</th><th>Ghi chú</th><th style="width:140px;">Thời gian</th></tr></thead><tbody>` +
     list.map((x, i) => `<tr>
       <td class="text-muted" style="font-size:.72rem;">${i + 1}</td>
       <td class="fw-semibold" style="font-size:.85rem;">${_esc(x.full_name)}</td>
       <td><span class="badge rounded-pill" style="background:#EFF6FF;color:#0369A1;font-size:.7rem;">${_esc(x.home_class || '—')}</span></td>
-      <td style="font-size:.8rem;"><strong>${_esc(x.subject)}</strong> <span class="text-muted">· ${_esc(x.day_label)} ${_esc(x.session_label)}, tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''}${x.location ? ' · ' + _esc(x.location) : ''}</span></td>
+      <td style="font-size:.8rem;"><strong>${_esc(x.subject)}</strong>${_cdBadge(x.chuyen_de)} <span class="text-muted">· ${_esc(x.day_label)} ${_esc(x.session_label)}, tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''}${x.location ? ' · ' + _esc(x.location) : ''}</span></td>
       <td>${confBadge(x.status)}</td>
       <td style="white-space:nowrap;">${x.note ? noteBadge(x.note, x.proposer_name) : ''}</td>
       <td style="font-size:.74rem;color:#64748B;white-space:nowrap;">${_esc(String(x.decided_at || x.added_at || '').slice(0, 16)) || '—'}</td></tr>`).join('') + '</tbody></table>';
@@ -2041,7 +2043,7 @@ function renderConflictTable() {
   const tokens = _foldJs(document.getElementById('confSearch').value.trim()).split(/\s+/).filter(Boolean);
   const list = _confData.filter(s => { const hay = _foldJs(s.full_name + ' ' + s.class_name); return tokens.every(tk => hay.includes(tk)); });
   if (!list.length) { wrap.innerHTML = '<div class="text-center text-muted py-4" style="font-size:.85rem;"><i class="bi bi-search" style="font-size:1.3rem;display:block;margin-bottom:6px;"></i>Không tìm thấy học sinh</div>'; return; }
-  const lbl = x => `${_esc(x.subject)} tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''}`;
+  const lbl = x => `${_esc(x.subject)}${_esc(_cdTxt(x))} tiết ${x.start_session}${x.end_session > x.start_session ? '–' + x.end_session : ''}`;
   wrap.innerHTML = `<table class="table admin-table mb-0"><thead><tr>
       <th style="width:44px;">#</th><th>Họ và tên</th><th style="width:90px;">Lớp</th><th style="width:60px;">Khối</th><th>Các lớp bị trùng giờ</th><th style="width:130px;"></th></tr></thead><tbody>` +
     list.map((s, i) => `<tr>

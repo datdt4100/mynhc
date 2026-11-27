@@ -1125,7 +1125,7 @@ function openTeacherLog(teacherId, teacherName) {
         const khoiStr = r.grade ? `K${r.grade}` : '—';
         html += `<tr style="background:${bg};border-bottom:1px solid #F1F5F9;">
           <td style="padding:7px 8px;"><span style="color:${col};font-weight:600;">${r.action}</span></td>
-          <td style="padding:7px 8px;">${r.subject} <span style="color:#94A3B8;font-size:.72rem;">${khoiStr}</span></td>
+          <td style="padding:7px 8px;">${r.subject}${r.chuyen_de ? ' <span style="background:#EDE9FE;color:#6D28D9;border-radius:6px;padding:0 6px;font-size:.66rem;font-weight:700;">' + r.chuyen_de + '</span>' : ''} <span style="color:#94A3B8;font-size:.72rem;">${khoiStr}</span></td>
           <td style="padding:7px 8px;white-space:nowrap;color:#475569;">${r.slot}</td>
           <td style="padding:7px 8px;font-size:.74rem;color:#94A3B8;white-space:nowrap;">${r.ts ? r.ts.slice(0,19) : '—'}</td>
         </tr>`;

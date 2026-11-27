@@ -536,6 +536,7 @@
            data-max-capacity="{{ cls.max_capacity if cls.max_capacity is not none else '' }}"
            data-enrolled="{{ 'true' if enrolled else 'false' }}"
            data-subject="{{ cls.subject or cls.subject_group }}"
+           data-topic="{{ cls.chuyen_de or '' }}"
            data-teacher="{{ cls.teacher_name }}"
            data-schedule="{{ day_name(cls.day_of_week) }} · {{ session_label(cls.session_type, cls.start_session, cls.duration) }}"
            style="border-left: 4px solid {{ accent_color }} !important;
@@ -948,7 +949,8 @@ async function refreshStudentSchedule() {
     var card = document.querySelector('.class-card[data-class-id="' + classId + '"]');
     var subject = card ? card.dataset.subject : '';
     var teacher  = card ? card.dataset.teacher  : '';
-    var label = subject ? (subject + (teacher ? ' – ' + teacher : '')) : 'lớp này';
+    var topic = card ? card.dataset.topic : '';
+    var label = subject ? (subject + (topic ? ' (chuyên đề: ' + topic + ')' : '') + (teacher ? ' – ' + teacher : '')) : 'lớp này';
     showConfirm('Huỷ đăng ký?', 'Bạn có chắc muốn huỷ đăng ký ' + label + '?', async function() {
       try {
         var res = await fetch('/student/enroll/' + classId, { method: 'DELETE' });

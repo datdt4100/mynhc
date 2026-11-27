@@ -2330,9 +2330,12 @@ def student_dashboard():
     locked_class_ids = set()
     if supplement_reg_open:
         with engine.connect() as conn:
-            _lq = select(enrollments.c.class_id).where(enrollments.c.student_id == student_id)
+            _lq = (select(enrollments.c.class_id)
+                   .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id))
+                   .where(enrollments.c.student_id == student_id))
             if not propose_only:
-                _lq = _lq.where(enrollments.c.phase3_added == 0)
+                # locked: registered before GĐ3, or the class is not open in GĐ3
+                _lq = _lq.where(or_(enrollments.c.phase3_added == 0, classes.c.phase3_published != 1))
             locked_class_ids = {r.class_id for r in conn.execute(_lq).fetchall()}
     needs_email = (
         get_setting("require_email_check", "0") == "1"
@@ -2902,13 +2905,14 @@ def student_cancel_enroll(class_id):
             if get_setting("propose_only", "0") == "1":
                 return jsonify(ok=False, error="Hiện chỉ cho phép giáo viên chủ nhiệm đề xuất, học sinh không thể tự huỷ môn.")
             row = conn.execute(
-                select(enrollments.c.phase3_added).where(and_(
-                    enrollments.c.student_id == student_id,
-                    enrollments.c.class_id == class_id,
-                ))
+                select(enrollments.c.phase3_added, classes.c.phase3_published)
+                .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id))
+                .where(and_(enrollments.c.student_id == student_id, enrollments.c.class_id == class_id))
             ).fetchone()
             if row and not row.phase3_added:
                 return jsonify(ok=False, error="Môn này đã đăng ký từ trước nên bị khoá trong giai đoạn hiệu chỉnh, không thể huỷ.")
+            if row and not row.phase3_published:
+                return jsonify(ok=False, error="Lớp này hiện không mở trong giai đoạn hiệu chỉnh nên không thể huỷ.")
         pend = conn.execute(select(enrollments.c.proposed_by_teacher_id).where(and_(
             enrollments.c.student_id == student_id, enrollments.c.class_id == class_id,
             enrollments.c.confirm_status == "pending"))).fetchone()
@@ -2924,7 +2928,7 @@ def student_cancel_enroll(class_id):
                 note=f"gvcn:{pend.proposed_by_teacher_id}" if pend.proposed_by_teacher_id else "admin"))
         else:
             conn.execute(insert(student_enroll_log).values(
-                student_id=student_id, class_id=class_id, action='D', ts=now_vn()
+                student_id=student_id, class_id=class_id, action='D', ts=now_vn(), note="student"
             ))
         conn.commit()
         covered = _student_covered_subjects(conn, student_id, student_grade)
@@ -8357,7 +8361,7 @@ def api_admin_enrollment_delete(enrollment_id):
             return jsonify(ok=False, error="Không tìm thấy đăng ký."), 404
         student_id = row.student_id
         class_id   = row.class_id
-        _remove_enrollments(conn, enrollments.c.id == enrollment_id)
+        _remove_enrollments(conn, enrollments.c.id == enrollment_id, note="admin")
     _bump()
     return jsonify(ok=True, enrollment_id=enrollment_id,
                    student_id=student_id, class_id=class_id)
@@ -9131,6 +9135,26 @@ def admin_logs():
                            action_filter=action_filter)
 
 
+def _log_actor(action, note):
+    """Who performed a student_enroll_log entry (for the admin audit page)."""
+    note = note or ""
+    if action in ("Y", "N"):
+        return "Học sinh"
+    if action == "W":
+        return "GVCN"
+    if note.startswith("gvcn:"):
+        return "GVCN"
+    if note.startswith("op:"):
+        return "Quản trị lớp học"
+    if note in ("admin", "admin-reset"):
+        return "Quản trị viên"
+    if note in ("teacher-deleted", "class-deleted"):
+        return "Hệ thống (xoá GV/lớp)"
+    if action == "A" or note == "student":
+        return "Học sinh"
+    return "Không xác định (bản ghi cũ)"
+
+
 @app.route("/admin/student-logs")
 @admin_required
 def admin_student_logs():
@@ -9142,7 +9166,7 @@ def admin_student_logs():
     q_text        = (request.args.get("q", "") or "").strip()
     L = student_enroll_log
     with engine.connect() as conn:
-        base = (select(L.c.id, L.c.action, L.c.ts,
+        base = (select(L.c.id, L.c.action, L.c.ts, L.c.note,
                        students.c.full_name.label("student_name"),
                        students.c.grade.label("student_grade"),
                        students.c.class_name.label("student_class"),
@@ -9170,6 +9194,7 @@ def admin_student_logs():
         items.append({
             "student": _name_fmt(r.student_name), "grade": r.student_grade, "sclass": r.student_class,
             "action": r.action, "action_label": _ENROLL_LABEL.get(r.action, r.action),
+            "actor": _log_actor(r.action, r.note),
             "subject": (r.subject or r.subject_group or "—") if (r.subject or r.subject_group or has_cls) else "(lớp đã xoá)",
             "chuyen_de": r.chuyen_de,
             "teacher": _name_fmt(r.teacher_name) if r.teacher_name else "",

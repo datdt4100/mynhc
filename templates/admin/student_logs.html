@@ -44,7 +44,7 @@
       <table style="width:100%;border-collapse:collapse;font-size:.8rem;">
         <thead>
           <tr style="background:#F8FAFC;border-bottom:2px solid #E2E8F0;text-align:left;">
-            {% for h in ["Học sinh","Khối","Lớp","Hoạt động","Lớp học","Thứ","Tiết","Thời lượng","Thời gian"] %}
+            {% for h in ["Học sinh","Khối","Lớp","Hoạt động","Lớp học","Thứ","Tiết","Thời lượng","Thời gian","Người thực hiện"] %}
             <th style="padding:10px 12px;font-weight:700;color:#475569;white-space:nowrap;">{{ h }}</th>
             {% endfor %}
           </tr>
@@ -67,6 +67,7 @@
             <td style="padding:8px 12px;white-space:nowrap;">{{ r.period }}</td>
             <td style="padding:8px 12px;white-space:nowrap;">{{ r.duration }}</td>
             <td style="padding:8px 12px;white-space:nowrap;color:#64748B;font-size:.73rem;">{{ r.ts }}</td>
+            <td style="padding:8px 12px;white-space:nowrap;font-size:.76rem;{% if r.actor.startswith('Không') %}color:#B45309;{% endif %}">{{ r.actor }}</td>
           </tr>
           {% endfor %}
         </tbody>

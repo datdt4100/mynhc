@@ -2,7 +2,7 @@ services:
   - type: web
     name: mynhc
     env: python
-    plan: free
+    plan: starter   # $7/month, 0.5 CPU / 512 MB (plan id 0.5c-512mb); must match the paid plan already running
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn app:app --workers 2 --threads 8 --worker-class gthread --bind 0.0.0.0:$PORT --timeout 120 --keep-alive 5
     envVars:
@@ -17,4 +17,4 @@ databases:
   - name: mynhc-db
     databaseName: mynhc
     user: mynhc_user
-    plan: free
+    plan: basic-1gb   # = 0.5 CPU / 1 GB (plan id 0.5c-1g); must match the paid plan already running, Render cannot downgrade to free

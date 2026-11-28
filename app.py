@@ -7861,7 +7861,7 @@ def admin_classes_assigned_for_slot():
     end_session = start_session      # the clicked tiết
     with engine.connect() as conn:
         rows = conn.execute(
-            select(classes, teachers.c.full_name.label("teacher_name"))
+            select(classes, teachers.c.full_name.label("teacher_name"), teachers.c.subject_group)
             .join(teachers, classes.c.teacher_id == teachers.c.id)
             .where(and_(
                 classes.c.session_type  == session_type,
@@ -7984,7 +7984,7 @@ def op_classes_assigned_for_slot():
     end_session = start_session      # the clicked tiết
     with engine.connect() as conn:
         rows = conn.execute(
-            select(classes, teachers.c.full_name.label("teacher_name"))
+            select(classes, teachers.c.full_name.label("teacher_name"), teachers.c.subject_group)
             .join(teachers, classes.c.teacher_id == teachers.c.id)
             .where(and_(
                 classes.c.session_type  == session_type,
@@ -8586,6 +8586,7 @@ def api_admin_student_schedule(student_id):
                 teachers.c.full_name.label("teacher_name"),
                 teachers.c.subject_group,
                 enrollments.c.enrolled_at,
+                enrollments.c.attend_periods,
             )
             .join(enrollments, classes.c.id == enrollments.c.class_id)
             .join(teachers, classes.c.teacher_id == teachers.c.id)

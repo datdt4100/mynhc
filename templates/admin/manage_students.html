@@ -26,7 +26,7 @@
         Số môn đã đăng ký của từng học sinh · bấm <i class="bi bi-eye"></i> để xem chi tiết lớp và xoá khỏi lớp
       </div>
     </div>
-    <span class="ms-auto" style="background:#FFF7ED;border:1.5px solid #FED7AA;color:#C2410C;font-size:.75rem;font-weight:700;padding:4px 12px;border-radius:20px;">
+    <span id="headBadge" class="ms-auto" style="background:#FFF7ED;border:1.5px solid #FED7AA;color:#C2410C;font-size:.75rem;font-weight:700;padding:4px 12px;border-radius:20px;">
       {{ total }} / {{ all_total }} học sinh
     </span>
   </div>
@@ -40,39 +40,39 @@
       <div class="d-flex gap-2" style="max-width:520px;">
         <input type="search" name="q" value="{{ q }}" placeholder="Nhập tên hoặc mã đăng nhập…" class="form-control form-control-sm" autocomplete="off">
         <button class="btn btn-sm btn-primary flex-shrink-0" type="submit"><i class="bi bi-search me-1"></i>Tìm</button>
-        {% if q %}<a class="btn btn-sm btn-outline-secondary flex-shrink-0" href="{{ url_for('admin_manage_students', grade=grade_filter or None, class_name=class_filter or None, active=active_filter or None, n=n_filter, subject=subject or None, smode=(smode if subject else None), topic=topic or None, tmode=(tmode if topic else None)) }}">Xoá tìm</a>{% endif %}
+        <span id="searchClear">{% if q %}<a class="btn btn-sm btn-outline-secondary flex-shrink-0" data-ajax href="{{ url_for('admin_manage_students', grade=grade_filter or None, class_name=class_filter or None, active=active_filter or None, n=n_filter, subject=subject or None, smode=(smode if subject else None), topic=topic or None, tmode=(tmode if topic else None)) }}">Xoá tìm</a>{% endif %}</span>
       </div>
     </div>
 
-    <div style="background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px;padding:12px 16px;">
+    <div id="filtersBox" style="background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px;padding:12px 16px;">
       <div class="d-flex align-items-center" style="margin-bottom:8px;">
         <span style="font-size:.7rem;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:.05em;"><i class="bi bi-funnel me-1"></i>Bộ lọc</span>
         {% if grade_filter or class_filter or subject or topic or active_filter or n_filter is not none %}
-        <a class="btn btn-sm btn-outline-secondary ms-auto" style="font-size:.72rem;padding:1px 10px;" href="{{ url_for('admin_manage_students', q=q or None) }}">Xoá bộ lọc</a>
+        <a class="btn btn-sm btn-outline-secondary ms-auto" data-ajax style="font-size:.72rem;padding:1px 10px;" href="{{ url_for('admin_manage_students', q=q or None) }}">Xoá bộ lọc</a>
         {% endif %}
       </div>
       <div style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
     {% call fgroup('Khối') %}
-    <select name="grade" class="form-select form-select-sm" style="width:auto;" onchange="document.getElementById('classSel').value='';this.form.submit()">
+    <select name="grade" class="form-select form-select-sm" style="width:auto;">
       <option value="">Tất cả</option>
       {% for g in (10, 11, 12) %}<option value="{{ g }}" {{ 'selected' if grade_filter == g }}>Khối {{ g }}</option>{% endfor %}
     </select>
     {% endcall %}
     {% call fgroup('Lớp') %}
-    <select name="class_name" id="classSel" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+    <select name="class_name" id="classSel" class="form-select form-select-sm" style="width:auto;">
       <option value="">Tất cả</option>
       {% for c in class_options %}<option value="{{ c }}" {{ 'selected' if class_filter == c }}>{{ c }}</option>{% endfor %}
     </select>
     {% endcall %}
     {% call fgroup('Kích hoạt tài khoản') %}
-    <select name="active" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+    <select name="active" class="form-select form-select-sm" style="width:auto;">
       <option value="" {{ 'selected' if not active_filter }}>Tất cả ({{ n_active + n_inactive }})</option>
       <option value="1" {{ 'selected' if active_filter == '1' }}>Đã kích hoạt ({{ n_active }})</option>
       <option value="0" {{ 'selected' if active_filter == '0' }}>Chưa kích hoạt ({{ n_inactive }})</option>
     </select>
     {% endcall %}
     {% call fgroup('Số môn đăng ký') %}
-    <select name="n" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+    <select name="n" class="form-select form-select-sm" style="width:auto;">
       <option value="" {{ 'selected' if n_filter is none }}>Tất cả ({{ count_all }})</option>
       {% for n in count_options %}
       <option value="{{ n }}" {{ 'selected' if n_filter == n }}>{{ 'Chưa đăng ký' if n == 0 else n ~ ' môn' }} ({{ count_dist.get(n, 0) }})</option>
@@ -82,12 +82,12 @@
 
     {% call fgroup('Môn học') %}
     <div class="d-flex gap-1">
-      <select name="subject" class="form-select form-select-sm" style="width:auto;max-width:170px;" onchange="this.form.submit()">
+      <select name="subject" class="form-select form-select-sm" style="width:auto;max-width:170px;">
         <option value="">Tất cả</option>
         {% for sj in subject_options %}<option value="{{ sj }}" {{ 'selected' if subject == sj }}>{{ sj }}</option>{% endfor %}
       </select>
       {% if subject %}
-      <select name="smode" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+      <select name="smode" class="form-select form-select-sm" style="width:auto;">
         <option value="has" {{ 'selected' if smode == 'has' }}>Đã đăng ký</option>
         <option value="not" {{ 'selected' if smode == 'not' }}>Chưa đăng ký</option>
       </select>
@@ -96,12 +96,12 @@
     {% endcall %}
     {% call fgroup('Chuyên đề') %}
     <div class="d-flex gap-1">
-      <select name="topic" class="form-select form-select-sm" style="width:auto;max-width:190px;" onchange="this.form.submit()">
+      <select name="topic" class="form-select form-select-sm" style="width:auto;max-width:190px;">
         <option value="">Tất cả</option>
         {% for tp in topic_options %}<option value="{{ tp }}" {{ 'selected' if topic == tp }}>{{ tp }}</option>{% endfor %}
       </select>
       {% if topic %}
-      <select name="tmode" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+      <select name="tmode" class="form-select form-select-sm" style="width:auto;">
         <option value="has" {{ 'selected' if tmode == 'has' }}>Đã đăng ký</option>
         <option value="not" {{ 'selected' if tmode == 'not' }}>Chưa đăng ký</option>
       </select>
@@ -113,7 +113,7 @@
     </div>
   </form>
 
-  <div style="background:#fff;border:1.5px solid #E2E8F0;border-radius:12px;overflow:hidden;">
+  <div id="listWrap" style="background:#fff;border:1.5px solid #E2E8F0;border-radius:12px;overflow:hidden;transition:opacity .15s;">
     {% if items %}
     <div style="display:flex;align-items:stretch;height:min(640px,72vh);">
 
@@ -199,12 +199,68 @@
 
 {% block scripts %}
 <script>
-/* class quick-jump + per-class counts in the separator rows */
-document.querySelectorAll('tr.cls-sep').forEach(tr => {
-  let n = 0, el = tr.nextElementSibling;
-  while (el && !el.classList.contains('cls-sep')) { n++; el = el.nextElementSibling; }
-  const b = tr.querySelector('.sep-count'); if (b) b.textContent = n + ' học sinh';
+/* per-class counts in the separator rows (re-run after every list refresh) */
+function initList() {
+  document.querySelectorAll('tr.cls-sep').forEach(tr => {
+    let n = 0, el = tr.nextElementSibling;
+    while (el && !el.classList.contains('cls-sep')) { n++; el = el.nextElementSibling; }
+    const b = tr.querySelector('.sep-count'); if (b) b.textContent = n + ' học sinh';
+  });
+}
+initList();
+
+/* Filtering without reloading the page: fetch the filtered page and swap only the changed regions */
+const _form = document.getElementById('filterForm');
+let _reqSeq = 0, _debounce = null;
+
+function _formUrl(overrideSearch) {
+  const fd = new FormData(_form), qs = new URLSearchParams();
+  for (const [k, v] of fd.entries()) if (String(v).trim() !== '') qs.append(k, String(v).trim());
+  return location.pathname + (qs.toString() ? '?' + qs.toString() : '');
+}
+
+async function loadFiltered(url, focusName) {
+  const seq = ++_reqSeq;
+  const wrap = document.getElementById('listWrap');
+  wrap.style.opacity = '.5';
+  try {
+    const html = await (await fetch(url, { headers: { 'X-Requested-With': 'fetch' } })).text();
+    if (seq !== _reqSeq) return;                         // a newer request superseded this one
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    ['headBadge', 'searchClear', 'filtersBox', 'listWrap'].forEach(id => {
+      const fresh = doc.getElementById(id), cur = document.getElementById(id);
+      if (fresh && cur) cur.innerHTML = fresh.innerHTML;
+    });
+    history.replaceState(null, '', url);
+    initList();
+    if (focusName) { const el = _form.querySelector(`[name="${focusName}"]`); if (el) el.focus(); }
+  } catch { showAlert('Không thể tải danh sách. Vui lòng thử lại.', 'error'); }
+  finally { if (seq === _reqSeq) wrap.style.opacity = ''; }
+}
+
+// selects / filters: refresh the list in place
+_form.addEventListener('change', e => {
+  if (e.target.matches('select')) {
+    if (e.target.name === 'grade') { const c = _form.querySelector('[name="class_name"]'); if (c) c.value = ''; }
+    loadFiltered(_formUrl(), e.target.name);
+  }
 });
+// search box: live search while typing + Enter / "Tìm" button
+_form.addEventListener('input', e => {
+  if (e.target.name === 'q') { clearTimeout(_debounce); _debounce = setTimeout(() => loadFiltered(_formUrl(), null), 300); }
+});
+_form.addEventListener('submit', e => { e.preventDefault(); clearTimeout(_debounce); loadFiltered(_formUrl(), null); });
+// "Xoá tìm" / "Xoá bộ lọc" links
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[data-ajax]');
+  if (!a) return;
+  e.preventDefault();
+  const u = new URL(a.href);
+  // reflect the cleared state in the search box when the link drops q
+  const qi = _form.querySelector('[name="q"]'); if (qi && !u.searchParams.has('q')) qi.value = '';
+  loadFiltered(u.pathname + u.search, null);
+});
+
 function jumpToClass(cls) {
   document.querySelectorAll('#classNav .cls-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.class === cls));
   const box = document.getElementById('stuScroll');

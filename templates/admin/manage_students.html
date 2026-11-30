@@ -3,6 +3,24 @@
 
 {% block content %}
 <style>
+  #listWrap { overflow-anchor: none; }
+  html { scroll-behavior: auto !important; }        /* the site default is smooth; programmatic scrolls here must be instant */
+  @media (max-width: 767.98px) {
+    #listWrap { min-height: 70vh; }
+    #listBox { display:block !important; height:auto !important; }
+    #classNav { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; width:auto !important; min-width:0 !important; overflow-x:auto; overflow-y:hidden !important;
+                border-right:0 !important; border-bottom:1.5px solid #E2E8F0; padding:8px !important; -webkit-overflow-scrolling:touch; }
+    #classNav .nav-grade-label { flex:0 0 auto; padding:0 2px !important; }
+    #classNav .cls-nav-btn { flex:0 0 auto; width:auto; margin:0; padding:4px 10px; }
+    #stuScroll { overflow:visible !important; }
+    #stuTable thead tr { position:static !important; }
+    #stuTable .col-stt, #stuTable .col-cls { display:none; }      /* class is already shown in the class header row */
+    #stuTable th, #stuTable td { padding:8px 6px !important; }
+    #stuTable th:nth-child(4), #stuTable td:nth-child(4) { width:64px !important; }
+    #stuTable th:nth-child(5), #stuTable td:nth-child(5) { width:96px !important; }
+    #stuTable th { font-size:.74rem; }
+    #stuTable tr.cls-sep td { scroll-margin-top: 12px; }
+  }
   .cls-nav-btn { display:block; width:100%; margin:2px 0; padding:4px 6px; border:1.5px solid #BFDBFE; background:#EFF6FF; color:#1D4ED8; border-radius:8px; font-size:.74rem; font-weight:700; text-align:center; cursor:pointer; transition:background .12s,color .12s; }
   .cls-nav-btn:hover, .cls-nav-btn.active { background:#2563EB; border-color:#2563EB; color:#fff; }
   .cls-nav-btn[data-grade="11"] { border-color:#DDD6FE; background:#F5F3FF; color:#6D28D9; }
@@ -49,9 +67,8 @@
     <div id="filtersBox" style="background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px;padding:12px 16px;">
       <div class="d-flex align-items-center" style="margin-bottom:8px;">
         <span style="font-size:.7rem;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:.05em;"><i class="bi bi-funnel me-1"></i>Bộ lọc</span>
-        {% if grade_filter or class_filter or subject or topic or active_filter or n_filter is not none %}
-        <a class="btn btn-sm btn-outline-secondary ms-auto" data-ajax style="font-size:.72rem;padding:1px 10px;" href="{{ url_for('admin_manage_students', q=q or None) }}">Xoá bộ lọc</a>
-        {% endif %}
+        <a class="btn btn-sm btn-outline-secondary ms-auto" data-ajax href="{{ url_for('admin_manage_students', q=q or None) }}"
+           style="font-size:.72rem;padding:1px 10px;{{ '' if (grade_filter or class_filter or subject or topic or active_filter or n_filter is not none) else 'visibility:hidden;' }}">Xoá bộ lọc</a>
       </div>
       <div style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
     {% call fgroup('Khối') %}
@@ -94,29 +111,28 @@
       {% for tp in topic_options %}<option value="{{ tp }}" {{ 'selected' if topic == tp }}>{{ tp }}</option>{% endfor %}
     </select>
     {% endcall %}
-    {# one shared status for môn học + chuyên đề; only shown once one of them is chosen #}
-    {% if subject or topic %}
+    {# one shared status for môn học + chuyên đề; always rendered (disabled until one is chosen) so the layout never shifts #}
     {% call fgroup('Đăng ký') %}
-    <select name="reg" class="form-select form-select-sm" style="width:auto;" title="Áp dụng cho môn học và chuyên đề đã chọn">
+    <select name="reg" class="form-select form-select-sm" style="width:auto;" {{ 'disabled' if not (subject or topic) }}
+            title="Chọn môn học hoặc chuyên đề để lọc đã / chưa đăng ký">
       <option value="has" {{ 'selected' if reg_mode == 'has' }}>Đã đăng ký</option>
       <option value="not" {{ 'selected' if reg_mode == 'not' }}>Chưa đăng ký</option>
     </select>
     {% endcall %}
-    {% endif %}
       </div>
     </div>
   </form>
 
   <div id="listWrap" style="background:#fff;border:1.5px solid #E2E8F0;border-radius:12px;overflow:hidden;transition:opacity .15s;">
     {% if items %}
-    <div style="display:flex;align-items:stretch;height:min(640px,72vh);">
+    <div id="listBox" style="display:flex;align-items:stretch;height:min(640px,72vh);">
 
       {# Left class nav: quick jump to a class (same as the student list on the home page) #}
       <div id="classNav" style="width:92px;min-width:92px;overflow-y:auto;flex-shrink:0;background:#F8FAFC;border-right:1.5px solid #E2E8F0;padding:6px;">
         {% set ng = namespace(g=None) %}
         {% for n in nav %}
           {% if n.grade != ng.g %}{% set ng.g = n.grade %}
-          <div style="font-size:.64rem;font-weight:800;color:#94A3B8;letter-spacing:.04em;padding:6px 4px 2px;">K{{ n.grade }}</div>
+          <div class="nav-grade-label" style="font-size:.64rem;font-weight:800;color:#94A3B8;letter-spacing:.04em;padding:6px 4px 2px;">K{{ n.grade }}</div>
           {% endif %}
           <button type="button" class="cls-nav-btn" data-class="{{ n.class_name }}" data-grade="{{ n.grade }}" onclick="jumpToClass(this.dataset.class)"
                   title="{{ n.class_name }} · {{ n.count }} học sinh">{{ n.class_name }}</button>
@@ -127,9 +143,9 @@
       <table id="stuTable" style="width:100%;border-collapse:collapse;font-size:.84rem;">
         <thead>
           <tr style="background:#F8FAFC;border-bottom:2px solid #E2E8F0;text-align:left;position:sticky;top:0;z-index:2;">
-            <th style="padding:10px 12px;width:56px;color:#475569;background:#F8FAFC;">STT</th>
+            <th class="col-stt" style="padding:10px 12px;width:56px;color:#475569;background:#F8FAFC;">STT</th>
             <th style="padding:10px 12px;color:#475569;background:#F8FAFC;">Họ và tên</th>
-            <th style="padding:10px 12px;width:100px;color:#475569;background:#F8FAFC;">Lớp</th>
+            <th class="col-cls" style="padding:10px 12px;width:100px;color:#475569;background:#F8FAFC;">Lớp</th>
             <th style="padding:10px 12px;width:130px;text-align:center;color:#475569;background:#F8FAFC;">Số môn đăng ký</th>
             <th style="padding:10px 12px;width:110px;text-align:center;color:#475569;background:#F8FAFC;">Thao tác</th>
           </tr>
@@ -140,7 +156,7 @@
           {% if s.class_name != ns.prev %}
           {% set ns.prev = s.class_name %}
           <tr class="cls-sep" data-class-sep="{{ s.class_name }}">
-            <td colspan="5" style="padding:6px 12px;background:#EFF6FF;border-bottom:1px solid #DBEAFE;">
+            <td colspan="5" class="sep-cell" style="padding:6px 12px;background:#EFF6FF;border-bottom:1px solid #DBEAFE;">
               <i class="bi bi-collection me-1" style="color:#0EA5E9;"></i><strong>{{ s.class_name or '—' }}</strong>
               <span class="sep-count" style="margin-left:4px;font-weight:400;color:#94A3B8;font-size:.72rem;"></span>
             </td>
@@ -148,9 +164,9 @@
           {% endif %}
           {% set ns.idx = ns.idx + 1 %}
           <tr data-sid="{{ s.id }}" data-class="{{ s.class_name }}" style="border-bottom:1px solid #F1F5F9;" onmouseenter="this.style.background='#F8FAFC'" onmouseleave="this.style.background=''">
-            <td style="padding:8px 12px;color:#94A3B8;font-size:.76rem;">{{ ns.idx }}</td>
+            <td class="col-stt" style="padding:8px 12px;color:#94A3B8;font-size:.76rem;">{{ ns.idx }}</td>
             <td style="padding:8px 12px;font-weight:600;">{{ s.full_name | name_fmt }}</td>
-            <td style="padding:8px 12px;"><span class="badge rounded-pill" style="background:#EFF6FF;color:#0369A1;font-size:.72rem;">{{ s.class_name or '—' }}</span></td>
+            <td class="col-cls" style="padding:8px 12px;"><span class="badge rounded-pill" style="background:#EFF6FF;color:#0369A1;font-size:.72rem;">{{ s.class_name or '—' }}</span></td>
             <td style="padding:8px 12px;text-align:center;">
               <span class="cnt-badge badge rounded-pill {% if s.count == 0 %}bg-light text-muted border{% elif s.count >= 5 %}bg-success{% else %}bg-warning text-dark{% endif %}" style="font-size:.74rem;min-width:30px;">{{ s.count }}</span>
             </td>
@@ -235,6 +251,8 @@ function _formUrl(overrideSearch) {
 async function loadFiltered(url, focusName) {
   const seq = ++_reqSeq;
   const wrap = document.getElementById('listWrap');
+  const keepY = window.scrollY;                               // keep the reading position across the refresh
+  wrap.style.minHeight = wrap.offsetHeight + 'px';           // avoid the page collapsing while the list is replaced
   wrap.style.opacity = '.5';
   try {
     const html = await (await fetch(url, { headers: { 'X-Requested-With': 'fetch' } })).text();
@@ -245,11 +263,13 @@ async function loadFiltered(url, focusName) {
       if (fresh && cur) cur.innerHTML = fresh.innerHTML;
     });
     history.replaceState(null, '', url);
+    window.scrollTo({ top: keepY, behavior: 'instant' });
     document.getElementById('btnExport').href = url.replace('/admin/manage-students', '/admin/manage-students/export');
     initList();
-    if (focusName) { const el = _form.querySelector(`[name="${focusName}"]`); if (el) el.focus(); }
+    if (focusName) { const el = _form.querySelector(`[name="${focusName}"]`); if (el) el.focus({ preventScroll: true }); }
+    window.scrollTo({ top: keepY, behavior: 'instant' });
   } catch { showAlert('Không thể tải danh sách. Vui lòng thử lại.', 'error'); }
-  finally { if (seq === _reqSeq) wrap.style.opacity = ''; }
+  finally { if (seq === _reqSeq) { wrap.style.opacity = ''; wrap.style.minHeight = ''; } }
 }
 
 // selects / filters: refresh the list in place
@@ -280,9 +300,13 @@ function jumpToClass(cls) {
   const box = document.getElementById('stuScroll');
   const target = document.querySelector(`tr[data-class-sep="${CSS.escape(cls)}"]`);
   if (!box || !target) return;
+  if (window.matchMedia('(max-width: 767.98px)').matches) {        // phone: the page itself scrolls
+    target.scrollIntoView({ behavior: 'instant', block: 'start' });
+    return;
+  }
   const headH = box.querySelector('thead')?.offsetHeight || 40;
   const top = target.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-  box.scrollTo({ top: top - headH, behavior: 'auto' });   // instant: the list has ~1500 rows, a smooth scroll would take too long
+  box.scrollTo({ top: top - headH, behavior: 'instant' });   // instant: the list has ~1500 rows, a smooth scroll would take too long
 }
 const _esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 let _curRow = null;

@@ -1850,7 +1850,7 @@ def teacher_dashboard():
                     _stu_ids = [s.id for s in hs]
                     _cnt_rows = conn.execute(
                         select(enrollments.c.student_id, func.count().label("cnt"))
-                        .where(enrollments.c.student_id.in_(_stu_ids))
+                        .where(and_(enrollments.c.student_id.in_(_stu_ids), _registered_clause()))
                         .group_by(enrollments.c.student_id)
                     ).fetchall()
                     enrolled_counts_by_student = {r.student_id: r.cnt for r in _cnt_rows}
@@ -2287,6 +2287,12 @@ def _proposal_confirm_open() -> bool:
     return get_setting("student_reg_open", "0") == "1" or _phase3_mode()
 
 
+def _registered_clause():
+    """An enrollment that counts as a registration. A class proposed by a teacher/admin that the student has not
+    confirmed yet (confirm_status = 'pending') is only a proposal, not a registration."""
+    return or_(enrollments.c.confirm_status.is_(None), enrollments.c.confirm_status == "accepted")
+
+
 def _student_visible_clause(student_id, phase3):
     """Which classes a student may see: GĐ2 uses is_published; GĐ3 uses phase3_published
     (classes the student is already enrolled in always stay visible)."""
@@ -2329,15 +2335,18 @@ def student_dashboard():
             enrollment_counts[c.id] = cnt
 
         my_enrollments = conn.execute(
-            select(enrollments.c.class_id, enrollments.c.attend_periods).where(enrollments.c.student_id == student_id)
+            select(enrollments.c.class_id, enrollments.c.attend_periods, enrollments.c.confirm_status)
+            .where(enrollments.c.student_id == student_id)
         ).fetchall()
         my_class_ids = {row.class_id for row in my_enrollments}
+        # proposals the student has not confirmed yet are not registrations (no timetable slot, no covered subject)
+        registered_ids = {row.class_id for row in my_enrollments if row.confirm_status != "pending"}
         my_attend = {row.class_id: row.attend_periods for row in my_enrollments}
 
         student_schedule = {}
         my_attend_notes = {}
         for c in published_classes:
-            if c.id in my_class_ids:
+            if c.id in registered_ids:
                 eff = sorted(_periods(c.start_session, c.duration, my_attend.get(c.id)))   # split attendance: only these periods
                 partial = len(eff) < c.duration
                 if partial:
@@ -2421,7 +2430,7 @@ def student_dashboard():
     covered_subjects = {
         c.subject_group or c.subject or ""
         for c in published_classes
-        if c.id in my_class_ids and (c.subject_group or c.subject)
+        if c.id in registered_ids and (c.subject_group or c.subject)
     }
     with engine.connect() as conn:
         pending_confirms = conn.execute(
@@ -2662,7 +2671,7 @@ def student_export_schedule():
             select(classes, enrollments.c.attend_periods, teachers.c.full_name.label("teacher_name"), teachers.c.subject_group)
             .join(teachers, classes.c.teacher_id == teachers.c.id)
             .join(enrollments, classes.c.id == enrollments.c.class_id)
-            .where(enrollments.c.student_id == student_id)
+            .where(and_(enrollments.c.student_id == student_id, _registered_clause()))
             .order_by(classes.c.day_of_week, classes.c.session_type, classes.c.start_session)
         ).fetchall()
 
@@ -2915,6 +2924,7 @@ def _student_covered_subjects(conn, student_id, student_grade):
         .where(and_(
             enrollments.c.student_id == student_id,
             classes.c.grade == student_grade,
+            _registered_clause(),
             _student_visible_clause(student_id, _phase3_mode()),
         ))
     ).fetchall()
@@ -3767,7 +3777,7 @@ def admin_index():
                 (SELECT COUNT(*) FROM teachers) as teacher_count,
                 (SELECT COUNT(*) FROM students)  as student_count,
                 (SELECT COUNT(*) FROM classes)   as class_count,
-                (SELECT COUNT(*) FROM enrollments) as enrollment_count,
+                (SELECT COUNT(*) FROM enrollments WHERE confirm_status IS NULL OR confirm_status = 'accepted') as enrollment_count,
                 (SELECT COUNT(*) FROM teachers WHERE is_first_login=0 AND password_hash IS NOT NULL) as teacher_active,
                 (SELECT COUNT(*) FROM students  WHERE is_first_login=0 AND password_hash IS NOT NULL) as student_active
         """)).fetchone()
@@ -4954,7 +4964,7 @@ def api_teacher_homeroom_export():
                 )
                 .join(classes, enrollments.c.class_id == classes.c.id)
                 .join(teachers, classes.c.teacher_id == teachers.c.id)
-                .where(enrollments.c.student_id.in_(student_ids))
+                .where(and_(enrollments.c.student_id.in_(student_ids), _registered_clause()))
                 .order_by(classes.c.subject, classes.c.day_of_week, classes.c.start_session)
             ).fetchall()
             for r in rows:
@@ -6656,7 +6666,7 @@ def api_teacher_homeroom_students():
             _stu_ids = [s.id for s in hs]
             _cnt_rows = conn.execute(
                 select(enrollments.c.student_id, func.count().label("cnt"))
-                .where(enrollments.c.student_id.in_(_stu_ids))
+                .where(and_(enrollments.c.student_id.in_(_stu_ids), _registered_clause()))
                 .group_by(enrollments.c.student_id)
             ).fetchall()
             _cnt_map = {r.student_id: r.cnt for r in _cnt_rows}
@@ -8179,6 +8189,7 @@ def _enrollment_page(phase):
         enrolled_counts_by_student = {}
         for row in conn.execute(
             select(enrollments.c.student_id, func.count().label("cnt"))
+            .where(_registered_clause())
             .group_by(enrollments.c.student_id)
         ).fetchall():
             enrolled_counts_by_student[row.student_id] = row.cnt
@@ -8587,6 +8598,7 @@ def api_admin_student_schedule(student_id):
                 teachers.c.subject_group,
                 enrollments.c.enrolled_at,
                 enrollments.c.attend_periods,
+                enrollments.c.confirm_status,
             )
             .join(enrollments, classes.c.id == enrollments.c.class_id)
             .join(teachers, classes.c.teacher_id == teachers.c.id)
@@ -8613,6 +8625,7 @@ def api_admin_student_schedule(student_id):
             "partial": bool(e.attend_periods),
             "location": e.location or "—",
             "enrolled_at": e.enrolled_at,
+            "pending": e.confirm_status == "pending",
         })
 
     log = sorted(schedule, key=lambda x: x["enrolled_at"] or "", reverse=True)
@@ -8650,7 +8663,8 @@ def api_admin_student_enroll_counts():
     """{student_id: number of enrolled classes} for live refresh of the student tab."""
     with engine.connect() as conn:
         rows = conn.execute(
-            select(enrollments.c.student_id, func.count().label("cnt")).group_by(enrollments.c.student_id)
+            select(enrollments.c.student_id, func.count().label("cnt")).where(_registered_clause())
+            .group_by(enrollments.c.student_id)
         ).fetchall()
     return jsonify(ok=True, counts={str(r.student_id): r.cnt for r in rows})
 
@@ -9431,6 +9445,8 @@ def admin_student_log(student_id):
             "slot":        slot_label,
             "grade":       r.grade,
             "ts":          r.ts,
+            "actor":       _log_actor(r.action, r.note),
+            "detail":      (r.note or "").split(":", 1)[-1].strip() if r.action in ("T", "S") else "",
         })
     return jsonify(ok=True, log=result)
 
@@ -9608,21 +9624,22 @@ def _page_list(page, total_pages):
     return out
 
 
-@app.route("/admin/manage-students")
-@admin_required
-def admin_manage_students():
-    """Quản lý học sinh: danh sách học sinh + số môn đã đăng ký.
-    Bộ lọc: tìm kiếm, khối, lớp, kích hoạt, số môn đăng ký (0 = chưa đăng ký môn nào),
-    môn học (+ đã/chưa đăng ký) và chuyên đề (+ đã/chưa đăng ký)."""
-    q = (request.args.get("q") or "").strip()
-    grade_filter = request.args.get("grade", type=int)
-    class_filter = (request.args.get("class_name") or "").strip()
-    subject = (request.args.get("subject") or "").strip()
-    smode = "not" if request.args.get("smode") == "not" else "has"
-    topic = (request.args.get("topic") or "").strip()
-    tmode = "not" if request.args.get("tmode") == "not" else "has"
-    active_filter = request.args.get("active") if request.args.get("active") in ("0", "1") else ""
-    n_filter = request.args.get("n", type=int)                            # exact number of registered subjects
+BASIC_TOPIC = "Cơ bản"      # shown as the chuyên đề of classes that have none
+
+
+def _manage_students_compute(args):
+    """Filtering for the 'Quản lý học sinh' page and its Excel export (same arguments → same list).
+    Filters: q (tên / mã), grade, class_name, active (0|1), n (số môn đăng ký), subject, topic and a shared reg (has|not):
+    "đã đăng ký" = has a registered class matching the chosen môn AND chuyên đề (an empty choice means any).
+    Unconfirmed proposals are not registrations (see _registered_clause); classes without chuyên đề count as 'Cơ bản'."""
+    q = (args.get("q") or "").strip()
+    grade_filter = args.get("grade", type=int)
+    class_filter = (args.get("class_name") or "").strip()
+    subject = (args.get("subject") or "").strip()
+    topic = (args.get("topic") or "").strip()
+    reg_mode = "not" if args.get("reg") == "not" else "has"     # one shared "đã / chưa đăng ký" for môn + chuyên đề
+    active_filter = args.get("active") if args.get("active") in ("0", "1") else ""
+    n_filter = args.get("n", type=int)                                    # exact number of registered subjects
 
     with engine.connect() as conn:
         studs = conn.execute(
@@ -9633,26 +9650,27 @@ def admin_manage_students():
             select(enrollments.c.student_id, func.coalesce(classes.c.subject, teachers.c.subject_group).label("subj"),
                    classes.c.chuyen_de)
             .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id)
-                         .outerjoin(teachers, teachers.c.id == classes.c.teacher_id))).fetchall()
+                         .outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+            .where(_registered_clause())).fetchall()      # unconfirmed proposals are not registrations
+        # filter choices come from all classes, so "chưa đăng ký X" also works for a subject nobody has registered yet
+        opt_rows = conn.execute(
+            select(func.coalesce(classes.c.subject, teachers.c.subject_group).label("subj"), classes.c.chuyen_de)
+            .select_from(classes.outerjoin(teachers, teachers.c.id == classes.c.teacher_id))).fetchall()
 
+    all_subjects = {r.subj for r in opt_rows if r.subj}
+    all_topics = {(r.chuyen_de or BASIC_TOPIC) for r in opt_rows}
     per = {}
-    all_subjects, all_topics = set(), set()
     for r in enr:
-        d = per.setdefault(r.student_id, {"n": 0, "subjects": set(), "topics": set()})
+        d = per.setdefault(r.student_id, {"n": 0, "pairs": set()})
         d["n"] += 1
-        if r.subj:
-            d["subjects"].add(r.subj)
-            all_subjects.add(r.subj)
-        if r.chuyen_de:
-            d["topics"].add(r.chuyen_de)
-            all_topics.add(r.chuyen_de)
+        d["pairs"].add((r.subj or "", r.chuyen_de or BASIC_TOPIC))
 
     class_options = sorted({st.class_name for st in studs
                             if st.class_name and (not grade_filter or st.grade == grade_filter)})
     tokens = _fold(q).split()
     base = []      # rows after search / khối / lớp / môn / chuyên đề (everything except kích hoạt + số môn)
     for st in studs:
-        d = per.get(st.id, {"n": 0, "subjects": set(), "topics": set()})
+        d = per.get(st.id, {"n": 0, "pairs": set()})
         if grade_filter and st.grade != grade_filter:
             continue
         if class_filter and st.class_name != class_filter:
@@ -9661,11 +9679,11 @@ def admin_manage_students():
             hay = _fold(st.full_name or "")
             if not (all(t in hay for t in tokens) or (st.cccd and q.lower() in st.cccd.lower())):
                 continue
-        if subject and ((subject in d["subjects"]) != (smode == "has")):
-            continue
-        if topic and ((topic in d["topics"]) != (tmode == "has")):
-            continue
-        base.append({"id": st.id, "full_name": st.full_name, "class_name": st.class_name or "",
+        if subject or topic:
+            matched = any((not subject or sj == subject) and (not topic or tp == topic) for sj, tp in d["pairs"])
+            if matched != (reg_mode == "has"):
+                continue
+        base.append({"id": st.id, "full_name": st.full_name, "cccd": st.cccd, "class_name": st.class_name or "",
                      "grade": st.grade, "count": d["n"], "active": not st.is_first_login})
 
     # statistics for the two counters: each excludes its own filter so it shows what a choice would give
@@ -9679,20 +9697,137 @@ def admin_manage_students():
     count_options = sorted(set(count_dist) | ({n_filter} if n_filter is not None else set()))
 
     rows = [r for r in by_count if not active_filter or r["active"] == (active_filter == "1")]
-    total = len(rows)
-    # quick-jump navigation: one entry per class present in the (filtered) list, grouped by grade
-    nav = []
+    nav = []       # quick-jump navigation: one entry per class present in the (filtered) list, grouped by grade
     for r in rows:
         if not nav or nav[-1]["class_name"] != r["class_name"]:
             nav.append({"grade": r["grade"], "class_name": r["class_name"], "count": 0})
         nav[-1]["count"] += 1
-    return render_template(
-        "admin/manage_students.html", items=rows, total=total, nav=nav, all_total=len(studs),
+    topic_options = sorted(all_topics, key=lambda x: (x != BASIC_TOPIC, _fold(x)))      # "Cơ bản" first
+    return dict(
+        items=rows, total=len(rows), nav=nav, all_total=len(studs),
         q=q, grade_filter=grade_filter, class_filter=class_filter, class_options=class_options,
-        subject=subject, smode=smode, topic=topic, tmode=tmode, active_filter=active_filter, n_filter=n_filter,
+        subject=subject, topic=topic, reg_mode=reg_mode, active_filter=active_filter, n_filter=n_filter,
         n_active=n_active, n_inactive=n_inactive, count_dist=count_dist, count_options=count_options,
-        count_all=len(by_active),
-        subject_options=sorted(all_subjects, key=_fold), topic_options=sorted(all_topics, key=_fold))
+        count_all=len(by_active), subject_options=sorted(all_subjects, key=_fold), topic_options=topic_options)
+
+
+@app.route("/admin/manage-students")
+@admin_required
+def admin_manage_students():
+    """Quản lý học sinh: danh sách học sinh + số môn đã đăng ký, bộ lọc, đi nhanh theo lớp."""
+    return render_template("admin/manage_students.html", **_manage_students_compute(request.args))
+
+
+@app.route("/admin/manage-students/export")
+@admin_required
+def admin_manage_students_export():
+    """Excel of the list currently shown (same filters): 1 summary sheet + 1 detailed sheet per class."""
+    ctx = _manage_students_compute(request.args)
+    rows = ctx["items"]
+    ids = [r["id"] for r in rows] or [0]
+    DAYS = {2: "Thứ 2", 3: "Thứ 3", 4: "Thứ 4", 5: "Thứ 5", 6: "Thứ 6", 7: "Thứ 7"}
+    reg, pend = {}, {}
+    with engine.connect() as conn:
+        for i in range(0, len(ids), 500):
+            for r in conn.execute(
+                select(enrollments.c.student_id, enrollments.c.confirm_status, enrollments.c.attend_periods,
+                       func.coalesce(classes.c.subject, teachers.c.subject_group).label("subj"), classes.c.chuyen_de,
+                       classes.c.day_of_week, classes.c.session_type, classes.c.start_session, classes.c.duration)
+                .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id)
+                             .outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+                .where(enrollments.c.student_id.in_(ids[i:i + 500]))
+                .order_by(classes.c.subject, classes.c.day_of_week, classes.c.start_session)).fetchall():
+                eff = sorted(_periods(r.start_session, r.duration, r.attend_periods))
+                txt = (f"{r.subj or '—'} ({r.chuyen_de or BASIC_TOPIC}) · {DAYS.get(r.day_of_week, '')} "
+                       f"{'Sáng' if r.session_type == 'morning' else 'Chiều'} tiết {_fmt_periods(eff)}")
+                (pend if r.confirm_status == "pending" else reg).setdefault(r.student_id, []).append((r.subj or "—", r.chuyen_de or BASIC_TOPIC, txt))
+
+    # ── filter description (so the file says what it contains)
+    def _yn(mode): return "đã đăng ký" if mode == "has" else "chưa đăng ký"
+    desc = []
+    if ctx["q"]: desc.append(f"Tìm: {ctx['q']}")
+    if ctx["grade_filter"]: desc.append(f"Khối {ctx['grade_filter']}")
+    if ctx["class_filter"]: desc.append(f"Lớp {ctx['class_filter']}")
+    if ctx["active_filter"]: desc.append("Đã kích hoạt" if ctx["active_filter"] == "1" else "Chưa kích hoạt")
+    if ctx["n_filter"] is not None: desc.append("Chưa đăng ký môn nào" if ctx["n_filter"] == 0 else f"{ctx['n_filter']} môn đăng ký")
+    if ctx["subject"] or ctx["topic"]:
+        what = " · ".join(x for x in (f"môn {ctx['subject']}" if ctx["subject"] else "", f"chuyên đề {ctx['topic']}" if ctx["topic"] else "") if x)
+        desc.append(f"{_yn(ctx['reg_mode']).capitalize()} {what}")
+    desc_txt = " · ".join(desc) or "Tất cả học sinh (không lọc)"
+
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    st = _xlsx_styles()
+    # ── Sheet 1: Tổng hợp
+    ws = wb.create_sheet("Tổng hợp")
+    n_act = sum(1 for r in rows if r["active"])
+    n_none = sum(1 for r in rows if r["count"] == 0)
+    total_reg = sum(r["count"] for r in rows)
+    ws.append(["THỐNG KÊ HỌC SINH ĐANG HIỂN THỊ"]); ws["A1"].font = st["bold"]
+    ws.append(["Bộ lọc", desc_txt])
+    ws.append(["Xuất lúc", now_vn()[:16]])
+    ws.append([])
+    ws.append(["Chỉ số", "Giá trị"])
+    for c in ws[ws.max_row]: c.fill, c.font, c.alignment, c.border = st["hdr_fill"], st["hdr_font"], st["center"], st["border"]
+    for k, v in (("Tổng số học sinh", len(rows)), ("Đã kích hoạt", n_act), ("Chưa kích hoạt", len(rows) - n_act),
+                 ("Chưa đăng ký môn nào", n_none), ("Đã đăng ký ít nhất 1 môn", len(rows) - n_none),
+                 ("Tổng lượt đăng ký môn", total_reg),
+                 ("Số môn đăng ký trung bình", round(total_reg / len(rows), 2) if rows else 0),
+                 ("Số lượt chờ học sinh xác nhận (chưa tính)", sum(len(pend.get(r["id"], [])) for r in rows))):
+        ws.append([k, v])
+    for row in ws.iter_rows(min_row=6, max_row=ws.max_row, max_col=2):
+        for c in row: c.border = st["border"]
+    ws.append([])
+    # per class
+    ws.append(["Theo lớp"]); ws.cell(ws.max_row, 1).font = Font(bold=True, size=11) if False else st["bold"]
+    hdr = ["Khối", "Lớp", "Số học sinh", "Đã kích hoạt", "Chưa kích hoạt", "Chưa đăng ký môn nào", "Trung bình số môn"]
+    ws.append(hdr)
+    for c in ws[ws.max_row]: c.fill, c.font, c.alignment, c.border = st["hdr_fill"], st["hdr_font"], st["center"], st["border"]
+    by_class = {}
+    for r in rows: by_class.setdefault((r["grade"], r["class_name"]), []).append(r)
+    for (g, cn), lst in by_class.items():
+        ws.append([g, cn, len(lst), sum(1 for r in lst if r["active"]), sum(1 for r in lst if not r["active"]),
+                   sum(1 for r in lst if r["count"] == 0), round(sum(r["count"] for r in lst) / len(lst), 2)])
+        for c in ws[ws.max_row]: c.border = st["border"]; c.alignment = st["center"]
+    ws.append([])
+    # per subject / chuyên đề
+    subj_cnt, topic_cnt = {}, {}
+    for r in rows:
+        for sj in {x[0] for x in reg.get(r["id"], [])}: subj_cnt[sj] = subj_cnt.get(sj, 0) + 1
+        for tp in {x[1] for x in reg.get(r["id"], [])}: topic_cnt[tp] = topic_cnt.get(tp, 0) + 1
+    ws.append(["Số học sinh đã đăng ký theo môn"]); ws.cell(ws.max_row, 1).font = st["bold"]
+    ws.append(["Môn học", "Số học sinh", "Chưa đăng ký"])
+    for c in ws[ws.max_row]: c.fill, c.font, c.alignment, c.border = st["hdr_fill"], st["hdr_font"], st["center"], st["border"]
+    for sj in sorted(ctx["subject_options"], key=_fold):
+        ws.append([sj, subj_cnt.get(sj, 0), len(rows) - subj_cnt.get(sj, 0)])
+        for c in ws[ws.max_row]: c.border = st["border"]
+    ws.append([])
+    ws.append(["Số học sinh đã đăng ký theo chuyên đề"]); ws.cell(ws.max_row, 1).font = st["bold"]
+    ws.append(["Chuyên đề", "Số học sinh", "Chưa đăng ký"])
+    for c in ws[ws.max_row]: c.fill, c.font, c.alignment, c.border = st["hdr_fill"], st["hdr_font"], st["center"], st["border"]
+    for tp in ctx["topic_options"]:
+        ws.append([tp, topic_cnt.get(tp, 0), len(rows) - topic_cnt.get(tp, 0)])
+        for c in ws[ws.max_row]: c.border = st["border"]
+    for col, w in zip("ABCDEFG", (34, 22, 14, 14, 16, 20, 18)): ws.column_dimensions[col].width = w
+
+    # ── One sheet per class
+    used = {"Tổng hợp"}
+    headers = ["STT", "Họ và tên", "Mã đăng nhập", "Lớp", "Kích hoạt", "Số môn đăng ký", "Danh sách môn đăng ký", "Chờ học sinh xác nhận (chưa tính)"]
+    widths = [6, 26, 16, 10, 14, 14, 70, 50]
+    for (g, cn), lst in by_class.items():
+        name = re.sub(r'[\\/*?:\[\]]', "-", cn or "Chưa có lớp")[:31] or "Lớp"
+        base_name, k = name, 2
+        while name in used: name = f"{base_name[:28]}_{k}"; k += 1
+        used.add(name)
+        wsc = wb.create_sheet(name)
+        data = [[i, _name_fmt(r["full_name"]), r["cccd"], r["class_name"], "Đã kích hoạt" if r["active"] else "Chưa kích hoạt",
+                 r["count"], "\n".join(x[2] for x in reg.get(r["id"], [])) or "—",
+                 "\n".join(x[2] for x in pend.get(r["id"], []))]
+                for i, r in enumerate(lst, 1)]
+        _write_table_sheet(wsc, f"Lớp {cn} — {len(lst)} học sinh ({desc_txt})", headers, data, widths)
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name=f"quan_ly_hoc_sinh_{now_vn()[:10]}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/admin/student-logs")

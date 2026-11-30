@@ -1266,7 +1266,7 @@ function viewStudents(classId) {
           <td style="text-align:center;">
             <button class="btn btn-sm p-0" style="color:#EF4444;background:none;border:none;opacity:.75;" title="Xoá học sinh khỏi lớp"
                     onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=.75"
-                    data-eid="${s.enrollment_id}" data-sid="${s.id}" data-name="${String(s.full_name).replace(/"/g,'&quot;')}"
+                    data-eid="${s.enrollment_id}" data-sid="${s.id}" data-pending="${s.confirm_status === 'pending' ? 1 : 0}" data-name="${String(s.full_name).replace(/"/g,'&quot;')}"
                     onclick="removeStudentFromClass(this)"><i class="bi bi-person-dash"></i></button>
           </td></tr>`;
       });
@@ -1360,7 +1360,7 @@ async function showStuConflict(studentId, ctx) {
 
 /* ── Remove a student from the class being viewed ── */
 function removeStudentFromClass(btn) {
-  const eid = btn.dataset.eid, sid = btn.dataset.sid, name = btn.dataset.name;
+  const eid = btn.dataset.eid, sid = btn.dataset.sid, name = btn.dataset.name, wasPending = btn.dataset.pending === '1';
   showConfirm(
     'Xoá học sinh khỏi lớp?',
     `Học sinh <strong>${name.replace(/[<>&]/g, '')}</strong> sẽ bị xoá khỏi lớp này. Hành động được ghi vào lịch sử.`,
@@ -1370,7 +1370,7 @@ function removeStudentFromClass(btn) {
         const res = await fetch('/api/admin/enrollment/' + eid, { method: 'DELETE' });
         const data = await res.json();
         if (!data.ok) { showAlert(data.error || 'Không thể xoá.', 'error'); btn.disabled = false; return; }
-        const badge = document.getElementById('stu-enroll-' + sid);
+        const badge = wasPending ? null : document.getElementById('stu-enroll-' + sid);   // an unconfirmed proposal was never counted
         if (badge) {
           const cur = Math.max(0, parseInt(badge.textContent) - 1);
           badge.textContent = cur;
@@ -1419,11 +1419,12 @@ function renderDetailPane() {
     bodyEl.innerHTML = '<div class="text-center text-muted py-4"><i class="bi bi-calendar-x" style="font-size:1.8rem;display:block;margin-bottom:8px;"></i>Học sinh chưa đăng ký môn nào.</div>';
     return;
   }
-  let html = `<p class="text-muted mb-2" style="font-size:.78rem;"><strong>${items.length}</strong> môn đã đăng ký</p>
+  const nPend = items.filter(c => c.pending).length;
+  let html = `<p class="text-muted mb-2" style="font-size:.78rem;"><strong>${items.length - nPend}</strong> môn đã đăng ký${nPend ? ` · <span style="color:#B45309;">${nPend} chờ học sinh xác nhận (chưa tính)</span>` : ''}</p>
     <table class="sched-table"><thead><tr><th>Môn học</th><th>Giáo viên</th><th>Ngày</th><th>Buổi</th><th>Tiết</th><th>Phòng</th><th style="width:52px;"></th></tr></thead><tbody>`;
   items.forEach(c => {
-    html += `<tr id="enroll-row-${c.enrollment_id}">
-      <td class="fw-semibold">${c.subject}${_cdBadge(c.chuyen_de)}</td>
+    html += `<tr id="enroll-row-${c.enrollment_id}" ${c.pending ? 'style="background:#FFFBEB;"' : ''}>
+      <td class="fw-semibold">${c.subject}${_cdBadge(c.chuyen_de)}${c.pending ? ' <span style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:6px;padding:1px 7px;font-size:.66rem;font-weight:700;"><i class="bi bi-hourglass-split me-1"></i>Chờ xác nhận</span>' : ''}</td>
       <td>${c.teacher}</td>
       <td style="white-space:nowrap;">${c.day_label}</td>
       <td><span class="badge ${c.session_type==='morning'?'bg-warning text-dark':'bg-primary'}" style="font-size:.68rem;">${c.session_label}</span></td>
@@ -1453,18 +1454,18 @@ function adminDeleteEnrollment(enrollmentId, subject, btn) {
         const res = await fetch(`/api/admin/enrollment/${enrollmentId}`, { method: 'DELETE' });
         const data = await res.json();
         if (data.ok) {
-          // Remove row from modal table
+          // Remember whether this was an unconfirmed proposal (never counted as a registration)
+          const _was = _detailData ? _detailData.schedule.find(e => e.enrollment_id === enrollmentId) : null;
+          const wasPending = !!(_was && _was.pending);
+          // Remove row from modal table and refresh the header count
           const row = document.getElementById(`enroll-row-${enrollmentId}`);
           if (row) row.remove();
-          // Update count in header
           if (_detailData) {
             _detailData.schedule = _detailData.schedule.filter(e => e.enrollment_id !== enrollmentId);
-            const countEl = document.querySelector('#dpane-sched-body p strong');
-            if (countEl) countEl.textContent = _detailData.schedule.length;
-            if (_detailData.schedule.length === 0) renderDetailPane();
+            renderDetailPane();
           }
           // Update enrollment count badge in student table
-          const badge = document.getElementById(`stu-enroll-${data.student_id}`);
+          const badge = wasPending ? null : document.getElementById(`stu-enroll-${data.student_id}`);
           if (badge) {
             const cur = Math.max(0, parseInt(badge.textContent) - 1);
             badge.textContent = cur;

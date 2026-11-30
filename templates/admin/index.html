@@ -178,6 +178,13 @@
   }
   .grade-tab-btn:hover { border-color: #93C5FD; color: #1D4ED8; background: #EFF6FF; }
   .grade-tab-btn.active { background: #0EA5E9; border-color: #0EA5E9; color: #fff; }
+  .status-tab-btn { padding:4px 12px; border-radius:20px; border:1.5px solid #CBD5E1; background:#fff; color:#475569; font-size:.76rem; font-weight:600; cursor:pointer; transition:background .12s,color .12s,border-color .12s; white-space:nowrap; }
+  .status-tab-btn:hover { background:#F1F5F9; }
+  .status-tab-btn[data-status="all"].active { background:#0F172A; border-color:#0F172A; color:#fff; }
+  .status-tab-btn[data-status="1"] { color:#15803D; border-color:#BBF7D0; background:#F0FDF4; }
+  .status-tab-btn[data-status="1"].active { background:#16A34A; border-color:#16A34A; color:#fff; }
+  .status-tab-btn[data-status="0"] { color:#475569; border-color:#CBD5E1; background:#F8FAFC; }
+  .status-tab-btn[data-status="0"].active { background:#64748B; border-color:#64748B; color:#fff; }
   .grade-tab-btn[data-grade="10"].active { background: #2563EB; border-color: #2563EB; }
   .grade-tab-btn[data-grade="11"].active { background: #7C3AED; border-color: #7C3AED; }
   .grade-tab-btn[data-grade="12"].active { background: #059669; border-color: #059669; }
@@ -1320,6 +1327,16 @@
       </button>
       {% endif %}
       {% endfor %}
+      {# Activation status filter #}
+      {% set n_active = student_list | rejectattr('is_first_login') | list | length %}
+      <span style="width:1px;background:#CBD5E1;margin:4px 6px;align-self:stretch;"></span>
+      <button class="status-tab-btn active" data-status="all" onclick="setStatusFilter('all', this)">Mọi trạng thái</button>
+      <button class="status-tab-btn" data-status="1" onclick="setStatusFilter('1', this)">
+        <i class="bi bi-check-circle me-1"></i>Đã kích hoạt <span id="statusCntActive" style="font-size:.68rem;font-weight:700;margin-left:3px;opacity:.85;">{{ n_active }}</span>
+      </button>
+      <button class="status-tab-btn" data-status="0" onclick="setStatusFilter('0', this)">
+        <i class="bi bi-circle me-1"></i>Chưa kích hoạt <span id="statusCntInactive" style="font-size:.68rem;font-weight:700;margin-left:3px;opacity:.85;">{{ student_list | length - n_active }}</span>
+      </button>
     </div>
 
     {# ── Table + Left class nav ── #}
@@ -1381,7 +1398,7 @@
             </tr>
             {% endif %}
             {% set ns.idx = ns.idx + 1 %}
-            <tr data-search="{{ s.full_name|lower }} {{ s.cccd }}" data-grade="{{ s.grade }}" data-class="{{ s.class_name }}">
+            <tr data-search="{{ s.full_name|lower }} {{ s.cccd }}" data-grade="{{ s.grade }}" data-class="{{ s.class_name }}" data-active="{{ 0 if s.is_first_login else 1 }}">
               <td class="text-muted" style="font-size:.72rem;">{{ ns.idx }}</td>
               <td class="fw-semibold" style="font-size:.82rem;">{{ s.full_name | name_fmt }}</td>
               <td><code style="font-size:.76rem;">{{ s.cccd }}</code></td>
@@ -2370,12 +2387,20 @@ function jumpToTeacherGroup(grp) {
 
 /* ── Student grade tabs + search ── */
 let _activeGrade = 'all';
+let _activeStatus = 'all';   // 'all' | '1' (đã kích hoạt) | '0' (chưa kích hoạt)
 
 function setGradeFilter(grade, btn) {
   _activeGrade = String(grade);
   document.querySelectorAll('.grade-tab-btn').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
   document.getElementById('searchStudent').value = '';
+  filterStudents();
+}
+
+function setStatusFilter(status, btn) {
+  _activeStatus = String(status);
+  document.querySelectorAll('.status-tab-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
   filterStudents();
 }
 
@@ -2388,8 +2413,9 @@ function filterStudents() {
     const grade = tr.dataset.grade;
     const cls   = tr.dataset.class;
     const gradeOk  = _activeGrade === 'all' || grade === _activeGrade;
+    const statusOk = _activeStatus === 'all' || tr.dataset.active === _activeStatus;
     const searchOk = !q || tr.dataset.search.includes(q);
-    const show = gradeOk && searchOk;
+    const show = gradeOk && statusOk && searchOk;
     tr.style.display = show ? '' : 'none';
     if (show) visibleByClass[cls] = (visibleByClass[cls] || 0) + 1;
   });
@@ -2408,7 +2434,9 @@ function filterStudents() {
   // Sync left nav visibility with grade filter
   document.querySelectorAll('#classNav .cls-nav-btn, #classNav .cls-nav-grade').forEach(el => {
     const gradeOk = _activeGrade === 'all' || el.dataset.grade === _activeGrade;
-    el.style.display = gradeOk ? '' : 'none';
+    // with a status filter, only keep classes that still have matching students
+    const hasRows = _activeStatus === 'all' || !el.classList.contains('cls-nav-btn') || (visibleByClass[el.dataset.class] || 0) > 0;
+    el.style.display = (gradeOk && hasRows) ? '' : 'none';
   });
 
   const empty = document.getElementById('emptyStudent');

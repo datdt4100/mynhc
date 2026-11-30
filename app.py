@@ -9608,6 +9608,93 @@ def _page_list(page, total_pages):
     return out
 
 
+@app.route("/admin/manage-students")
+@admin_required
+def admin_manage_students():
+    """Quản lý học sinh: danh sách học sinh + số môn đã đăng ký.
+    Bộ lọc: tìm kiếm, khối, lớp, kích hoạt, số môn đăng ký (0 = chưa đăng ký môn nào),
+    môn học (+ đã/chưa đăng ký) và chuyên đề (+ đã/chưa đăng ký)."""
+    q = (request.args.get("q") or "").strip()
+    grade_filter = request.args.get("grade", type=int)
+    class_filter = (request.args.get("class_name") or "").strip()
+    subject = (request.args.get("subject") or "").strip()
+    smode = "not" if request.args.get("smode") == "not" else "has"
+    topic = (request.args.get("topic") or "").strip()
+    tmode = "not" if request.args.get("tmode") == "not" else "has"
+    active_filter = request.args.get("active") if request.args.get("active") in ("0", "1") else ""
+    n_filter = request.args.get("n", type=int)                            # exact number of registered subjects
+
+    with engine.connect() as conn:
+        studs = conn.execute(
+            select(students.c.id, students.c.full_name, students.c.class_name, students.c.grade, students.c.cccd,
+                   students.c.is_first_login)
+            .order_by(students.c.grade, students.c.class_name, students.c.full_name)).fetchall()
+        enr = conn.execute(
+            select(enrollments.c.student_id, func.coalesce(classes.c.subject, teachers.c.subject_group).label("subj"),
+                   classes.c.chuyen_de)
+            .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id)
+                         .outerjoin(teachers, teachers.c.id == classes.c.teacher_id))).fetchall()
+
+    per = {}
+    all_subjects, all_topics = set(), set()
+    for r in enr:
+        d = per.setdefault(r.student_id, {"n": 0, "subjects": set(), "topics": set()})
+        d["n"] += 1
+        if r.subj:
+            d["subjects"].add(r.subj)
+            all_subjects.add(r.subj)
+        if r.chuyen_de:
+            d["topics"].add(r.chuyen_de)
+            all_topics.add(r.chuyen_de)
+
+    class_options = sorted({st.class_name for st in studs
+                            if st.class_name and (not grade_filter or st.grade == grade_filter)})
+    tokens = _fold(q).split()
+    base = []      # rows after search / khối / lớp / môn / chuyên đề (everything except kích hoạt + số môn)
+    for st in studs:
+        d = per.get(st.id, {"n": 0, "subjects": set(), "topics": set()})
+        if grade_filter and st.grade != grade_filter:
+            continue
+        if class_filter and st.class_name != class_filter:
+            continue
+        if tokens:
+            hay = _fold(st.full_name or "")
+            if not (all(t in hay for t in tokens) or (st.cccd and q.lower() in st.cccd.lower())):
+                continue
+        if subject and ((subject in d["subjects"]) != (smode == "has")):
+            continue
+        if topic and ((topic in d["topics"]) != (tmode == "has")):
+            continue
+        base.append({"id": st.id, "full_name": st.full_name, "class_name": st.class_name or "",
+                     "grade": st.grade, "count": d["n"], "active": not st.is_first_login})
+
+    # statistics for the two counters: each excludes its own filter so it shows what a choice would give
+    by_count = [r for r in base if n_filter is None or r["count"] == n_filter]
+    n_active = sum(1 for r in by_count if r["active"])
+    n_inactive = len(by_count) - n_active
+    by_active = [r for r in base if not active_filter or r["active"] == (active_filter == "1")]
+    count_dist = {}
+    for r in by_active:
+        count_dist[r["count"]] = count_dist.get(r["count"], 0) + 1
+    count_options = sorted(set(count_dist) | ({n_filter} if n_filter is not None else set()))
+
+    rows = [r for r in by_count if not active_filter or r["active"] == (active_filter == "1")]
+    total = len(rows)
+    # quick-jump navigation: one entry per class present in the (filtered) list, grouped by grade
+    nav = []
+    for r in rows:
+        if not nav or nav[-1]["class_name"] != r["class_name"]:
+            nav.append({"grade": r["grade"], "class_name": r["class_name"], "count": 0})
+        nav[-1]["count"] += 1
+    return render_template(
+        "admin/manage_students.html", items=rows, total=total, nav=nav, all_total=len(studs),
+        q=q, grade_filter=grade_filter, class_filter=class_filter, class_options=class_options,
+        subject=subject, smode=smode, topic=topic, tmode=tmode, active_filter=active_filter, n_filter=n_filter,
+        n_active=n_active, n_inactive=n_inactive, count_dist=count_dist, count_options=count_options,
+        count_all=len(by_active),
+        subject_options=sorted(all_subjects, key=_fold), topic_options=sorted(all_topics, key=_fold))
+
+
 @app.route("/admin/student-logs")
 @admin_required
 def admin_student_logs():

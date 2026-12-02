@@ -10151,6 +10151,37 @@ def _att_class_save(class_id, role):
     return jsonify(ok=True, saved=saved, changed=changed)
 
 
+def _att_class_delete(class_id, role):
+    """Delete the result of one session (every student's row + the session marker): the session goes back to "chưa điểm danh".
+    Same permission window as editing (giám thị: 7 days, admin: any past date). Each deleted row is written to attendance_log."""
+    today = _today_vn()
+    data, bad = _att_json_body()
+    if bad: return bad
+    d = _att_parse_date(data.get("date"))
+    with engine.begin() as conn:
+        cls = _att_class_for(conn, class_id, role)
+        if not cls:
+            return jsonify(ok=False, error="Không tìm thấy lớp."), 404
+        if d is None or d.weekday() + 2 != cls.day_of_week:
+            return jsonify(ok=False, error="Ngày điểm danh phải trùng thứ học của lớp."), 400
+        if not _att_can_edit(role, d, today):
+            return jsonify(ok=False, error=f"Đã quá {ATT_EDIT_DAYS} ngày, giám thị không xóa được. Liên hệ quản trị viên."), 403
+        ds = d.isoformat()
+        sess = conn.execute(select(attendance_sessions).where(and_(attendance_sessions.c.class_id == cls.id, attendance_sessions.c.session_date == ds))).fetchone()
+        rows = conn.execute(select(attendance).where(and_(attendance.c.class_id == cls.id, attendance.c.session_date == ds))).fetchall()
+        if not sess and not rows:
+            return jsonify(ok=False, error="Buổi học này chưa có kết quả điểm danh."), 400
+        actor, ts = ("admin" if role == "admin" else f"op:{session.get('operator_id')}"), now_vn()
+        for r in rows:
+            conn.execute(insert(attendance_log).values(class_id=cls.id, student_id=r.student_id, session_date=ds, old_status=r.status,
+                                                       new_status="X", old_note=r.note, new_note=None, actor=actor, ts=ts))
+        conn.execute(delete(attendance).where(and_(attendance.c.class_id == cls.id, attendance.c.session_date == ds)))
+        conn.execute(delete(attendance_sessions).where(and_(attendance_sessions.c.class_id == cls.id, attendance_sessions.c.session_date == ds)))
+        if role == "admin":
+            _log_admin_action(conn, "attendance_delete", f"Xóa kết quả điểm danh {_att_class_label(cls)} ngày {ds}: {len(rows)} học sinh", class_id=cls.id)
+    return jsonify(ok=True, deleted=len(rows))
+
+
 def _att_dash_classes(args, role):
     """Weekly overview of every class that has students: was the session marked, and the attendance numbers."""
     today, cur, ws = _att_week_bounds(args.get("start"))
@@ -10384,6 +10415,13 @@ def h_att_class_save(class_id):
     return _att_class_save(class_id, role)
 
 
+def h_att_class_delete(class_id):
+    role = _att_role()
+    if role not in ("admin", "op_mark"):
+        return _att_deny("Bạn không có quyền xóa kết quả điểm danh.")
+    return _att_class_delete(class_id, role)
+
+
 def h_att_dash_classes():
     role = _att_role()
     if role not in ("admin", "op_mark"): return _att_deny()
@@ -10414,7 +10452,7 @@ def _att_register(prefix, deco, routes):
 
 
 _ATT_ALL = [("/class/<int:class_id>/week", h_att_class_week, ["GET"]), ("/class/<int:class_id>/weeks", h_att_class_weeks, ["GET"]),
-            ("/class/<int:class_id>/save", h_att_class_save, ["POST"]),
+            ("/class/<int:class_id>/save", h_att_class_save, ["POST"]), ("/class/<int:class_id>/delete", h_att_class_delete, ["POST"]),
             ("/dashboard/classes", h_att_dash_classes, ["GET"]), ("/dashboard/students", h_att_dash_students, ["GET"]),
             ("/student/<int:student_id>/week", h_att_student_week, ["GET"]), ("/student/<int:student_id>/weeks", h_att_student_weeks, ["GET"])]
 _att_register("/admin/attendance", admin_required, _ATT_ALL)

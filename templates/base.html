@@ -108,6 +108,12 @@
     const _cancel  = document.getElementById('popupCancelBtn');
     const _confirm = document.getElementById('popupConfirmBtn');
 
+    // when opened over another modal (e.g. the attendance window) the confirm box must sit on top and stay clickable
+    _el.addEventListener('show.bs.modal', () => {
+      document.body.appendChild(_el); _el.style.zIndex = 2055;
+      requestAnimationFrame(() => { const b = document.querySelectorAll('.modal-backdrop'); if (b.length) b[b.length - 1].style.zIndex = 2050; });
+    });
+    _el.addEventListener('hidden.bs.modal', () => { _el.style.zIndex = ''; });
     _confirm.addEventListener('click', () => { _modal.hide(); if (_cb) { _cb(); _cb = null; } });
     _cancel.addEventListener('click',  () => { _modal.hide(); _cb = null; });
 

@@ -92,6 +92,7 @@
       <div class="modal-body p-0"><div id="msBody" class="p-3"></div></div>
       {% if not readonly %}<div class="modal-footer" id="msFoot" style="border-top:1px solid #E2E8F0;">
         <span id="msInfo" class="me-auto text-muted" style="font-size:.78rem;"></span>
+        <button class="btn btn-sm btn-outline-danger" id="msDel" style="border-radius:8px;" onclick="deleteSession()"><i class="bi bi-trash me-1"></i>Xóa kết quả</button>
         <button class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
         <button class="btn btn-sm fw-semibold text-white" id="msSave" style="background:#0D9488;border-radius:8px;" onclick="saveSession()"><i class="bi bi-check2-circle me-1"></i>Lưu thay đổi</button>
       </div>{% endif %}
@@ -120,6 +121,7 @@ async function openSession(classId, date) {
     if (!d.ok) throw new Error(d.error);
     document.getElementById('msSub').textContent = d.class_info.label + ' · ' + d.class_info.slot;
     const info = document.getElementById('msInfo');
+    const del = document.getElementById('msDel'); if (del) del.style.display = d.taken ? '' : 'none';
     if (info) info.textContent = d.taken ? `Điểm danh bởi ${d.marked_by_label || '—'} lúc ${(d.marked_at || '').slice(0,16)}` : 'Buổi này chưa được điểm danh';
     body.innerHTML = `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.82rem;">
       <thead><tr style="background:#F8FAFC;color:#64748B;font-size:.74rem;text-align:left;"><th style="padding:7px 8px;width:40px;">STT</th><th style="padding:7px 8px;">Học sinh</th><th style="padding:7px 8px;">Lớp</th><th style="padding:7px 8px;">Trạng thái</th><th style="padding:7px 8px;">Ghi chú</th></tr></thead><tbody>` +
@@ -133,6 +135,17 @@ async function openSession(classId, date) {
         <td style="padding:6px 8px;">${_RO ? _esc(s.note) : `<input class="form-control form-control-sm st-note" maxlength="200" value="${_esc(s.note)}" placeholder="Ghi chú…">`}</td></tr>`).join('') +
       '</tbody></table></div>' + (d.students.length ? '' : '<div class="text-center text-muted py-4">Lớp chưa có học sinh.</div>');
   } catch (e) { body.innerHTML = `<div class="alert alert-danger m-0">${_esc(e.message || 'Không thể tải buổi điểm danh.')}</div>`; }
+}
+
+function deleteSession() {
+  showConfirm('Xóa kết quả điểm danh?', 'Toàn bộ kết quả điểm danh của buổi này sẽ bị xóa và buổi học trở về trạng thái <b>chưa điểm danh</b>. Thao tác này được ghi vào nhật ký.', async () => {
+    try {
+      const d = await (await fetch(`${_BASE}/class/${_cur.classId}/delete`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ date: _cur.date }) })).json();
+      if (!d.ok) { showAlert(d.error || 'Không xóa được.', 'error'); return; }
+      showAlert(`Đã xóa kết quả điểm danh (${d.deleted} học sinh).`, 'success');
+      setTimeout(() => location.reload(), 700);
+    } catch { showAlert('Lỗi kết nối.', 'error'); }
+  }, { confirmText: 'Xóa kết quả' });
 }
 
 async function saveSession() {

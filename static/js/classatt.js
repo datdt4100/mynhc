@@ -93,7 +93,7 @@
       if (!d.students.length) { mark.innerHTML = '<div style="text-align:center;color:#94A3B8;padding:20px">Lớp chưa có học sinh đăng ký.</div>'; return; }
       var show = d.taken || edit;      // a session that was never marked has nothing to show to view-only roles
       if (!show) { mark.innerHTML = ''; return; }
-      var h = (edit ? '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;"><button class="ca-btn green" data-a="all"><i class="bi bi-check-all me-1"></i>Tất cả có mặt</button><span data-r="cnt" style="margin-left:auto"></span><button class="ca-btn solid" data-a="save"><i class="bi bi-check2-circle me-1"></i>Lưu điểm danh</button></div>' : '<div data-r="cnt" style="margin-bottom:6px"></div>') +
+      var h = (edit ? '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;"><button class="ca-btn green" data-a="all"><i class="bi bi-check-all me-1"></i>Tất cả có mặt</button><span data-r="cnt" style="margin-left:auto"></span>' + (d.taken ? '<button class="ca-btn" data-a="del" style="border-color:#FCA5A5;color:#B91C1C"><i class="bi bi-trash me-1"></i>Xóa kết quả</button>' : '') + '<button class="ca-btn solid" data-a="save"><i class="bi bi-check2-circle me-1"></i>Lưu điểm danh</button></div>' : '<div data-r="cnt" style="margin-bottom:6px"></div>') +
         '<div class="ca-scroll"><table class="ca-tbl"><thead><tr><th style="width:36px">STT</th><th>Học sinh</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead><tbody>' +
         d.students.map(function (s, i) {
           var x = ST[s.status] || {};
@@ -106,6 +106,7 @@
       if (edit) {
         mark.querySelector('[data-a=all]').onclick = function () { state.students.forEach(function (s) { s.status = 'P'; }); dirty = true; renderMark(); };
         mark.querySelector('[data-a=save]').onclick = save;
+        var del = mark.querySelector('[data-a=del]'); if (del) del.onclick = remove;
         mark.querySelectorAll('tr[data-sid]').forEach(function (tr) {
           var sid = +tr.dataset.sid, st = state.students.filter(function (x) { return x.student_id === sid; })[0];
           tr.querySelectorAll('.ca-st').forEach(function (b) { b.onclick = function () { st.status = b.dataset.st; dirty = true; tr.querySelectorAll('.ca-st').forEach(function (z) { z.className = 'ca-st' + (z.dataset.st === st.status ? ' on-' + st.status : ''); }); cnt(); }; });
@@ -125,6 +126,16 @@
           if (!d.ok) { toast(d.error || 'Không lưu được.', 'error'); b.disabled = false; return; }
           dirty = false; toast(d.changed ? 'Đã lưu điểm danh (' + d.changed + ' thay đổi).' : 'Đã lưu, không có thay đổi mới.', 'success'); load(); if (o.onSaved) o.onSaved();
         }).catch(function () { toast('Lỗi kết nối, chưa lưu được.', 'error'); b.disabled = false; });
+    }
+    function remove() {
+      var ask = window.showConfirm || function (t, m, ok) { if (confirm(t)) ok(); };
+      ask('Xóa kết quả điểm danh?', 'Toàn bộ kết quả điểm danh của buổi <b>' + fdy(state.date) + '</b> sẽ bị xóa và buổi học trở về trạng thái <b>chưa điểm danh</b>. Thao tác này được ghi vào nhật ký.', function () {
+        fetch(o.base + '/class/' + o.classId + '/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({date: state.date})})
+          .then(function (r) { return r.json(); }).then(function (d) {
+            if (!d.ok) { toast(d.error || 'Không xóa được.', 'error'); return; }
+            dirty = false; toast('Đã xóa kết quả điểm danh (' + d.deleted + ' học sinh).', 'success'); load(); if (o.onSaved) o.onSaved();
+          }).catch(function () { toast('Lỗi kết nối, chưa xóa được.', 'error'); });
+      }, {confirmText: 'Xóa kết quả'});
     }
     function loadWeeks() {
       fetch(o.base + '/class/' + o.classId + '/weeks?n=12').then(function (r) { return r.json(); }).then(function (d) {

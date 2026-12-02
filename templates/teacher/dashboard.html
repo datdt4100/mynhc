@@ -689,7 +689,7 @@
                 {% if cols.get('gender') %}<th class="text-center">Giới tính</th>{% endif %}
                 {% if cols.get('status') %}<th class="text-center">Tài khoản</th>{% endif %}
                 {% if cols.get('enrolled_count') %}<th class="text-center">Số môn ĐK</th>{% endif %}
-                <th class="text-center" title="Số buổi vắng (có phép + không phép) / đi muộn">Vắng</th>
+                <th class="text-center" title="Số buổi vắng (có phép + không phép) / trễ">Vắng</th>
                 <th class="text-center" style="width:140px;">Thao tác</th>
               </tr>
             </thead>
@@ -728,7 +728,7 @@
                 {% set ac = att_counts_by_student.get(s.id, {}) %}
                 <td class="text-center">
                   <span class="badge rounded-pill {% if ac.get('abs') %}" style="background:#FEE2E2;color:#B91C1C;font-size:.7rem;min-width:28px;{% else %}bg-light text-muted border" style="font-size:.7rem;min-width:28px;{% endif %}" data-student-abs="{{ s.id }}"
-                        {% if ac.get('late') %}title="Đi muộn {{ ac.get('late') }} buổi"{% endif %}>{{ ac.get('abs', 0) }}</span>
+                        {% if ac.get('late') %}title="Trễ {{ ac.get('late') }} buổi"{% endif %}>{{ ac.get('abs', 0) }}</span>
                 </td>
                 <td class="text-center" style="white-space:nowrap;">
                   <button class="hm-icon-btn" style="color:#0F766E;border-color:#99F6E4;" onclick="viewHmAttendance({{ s.id }}, '{{ s.full_name | name_fmt | e }}')" title="Xem điểm danh">
@@ -766,9 +766,7 @@
         <div class="section-card-header">
           <i class="bi bi-calendar-check"></i><span>Chuyên cần lớp {{ homeroom_class.class_name }}</span>
           <span class="ms-auto d-flex align-items-center gap-2">
-            <button class="btn btn-sm btn-outline-secondary" id="ccdPrev" style="border-radius:8px;" onclick="ccdMove(-1)"><i class="bi bi-chevron-left"></i></button>
-            <span id="ccdLabel" style="font-size:.84rem;font-weight:700;color:#0c4a6e;min-width:170px;text-align:center;">…</span>
-            <button class="btn btn-sm btn-outline-secondary" id="ccdNext" style="border-radius:8px;" onclick="ccdMove(1)"><i class="bi bi-chevron-right"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" id="ccdLabelBtn" style="border-radius:8px;font-weight:700;color:#0c4a6e;min-width:210px;" onclick="ccdPick(this)"><i class="bi bi-calendar3 me-2"></i><span id="ccdLabel">…</span><i class="bi bi-chevron-down ms-2" style="font-size:.7rem;"></i></button>
             <button class="btn btn-sm btn-outline-success" style="border-radius:8px;font-size:.76rem;" onclick="ccdGo(null)">Tuần này</button>
           </span>
         </div>
@@ -1964,7 +1962,7 @@ function refreshHmStudents() {
           ${_GVCN_COLS.gender ? `<td class="text-center">${genderBadge}</td>` : ''}
           ${_GVCN_COLS.status ? `<td class="text-center">${activatedBadge}</td>` : ''}
           ${_GVCN_COLS.enrolled_count ? `<td class="text-center">${ecBadge}</td>` : ''}
-          <td class="text-center"><span class="badge rounded-pill ${s.absent ? '' : 'bg-light text-muted border'}" style="font-size:.7rem;min-width:28px;${s.absent ? 'background:#FEE2E2;color:#B91C1C;' : ''}" data-student-abs="${s.id}" ${s.late ? `title="Đi muộn ${s.late} buổi"` : ''}>${s.absent || 0}</span></td>
+          <td class="text-center"><span class="badge rounded-pill ${s.absent ? '' : 'bg-light text-muted border'}" style="font-size:.7rem;min-width:28px;${s.absent ? 'background:#FEE2E2;color:#B91C1C;' : ''}" data-student-abs="${s.id}" ${s.late ? `title="Trễ ${s.late} buổi"` : ''}>${s.absent || 0}</span></td>
           <td class="text-center" style="white-space:nowrap;">
             <button class="hm-icon-btn" style="color:#0F766E;border-color:#99F6E4;" onclick="viewHmAttendance(${s.id},'${s.full_name.replace(/'/g,"\\'")}')" title="Xem điểm danh"><i class="bi bi-clipboard-check"></i></button>
             ${_GVCN_COLS.schedule ? `<button class="hm-icon-btn btn-info ms-1" onclick="viewHmStudentDetail(${s.id},'${s.full_name.replace(/'/g,"\\'")}')"><i class="bi bi-eye"></i></button>` : ''}
@@ -2171,11 +2169,7 @@ function viewHmAttendance(id, name) {
 /* ══ GVCN: dashboard chuyên cần theo tuần của cả lớp ══ */
 var _ccdWeek = null;
 function ccdGo(start) { _ccdWeek = start; ccdLoad(); }
-function ccdMove(delta) {
-  if (!_ccdWeek) return;
-  var d = new Date(_ccdWeek + 'T00:00:00'); d.setDate(d.getDate() + 7 * delta);
-  ccdGo(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
-}
+function ccdPick(btn) { AttWeekPicker.open(btn, _ccdWeek, ccdGo); }
 async function ccdLoad() {
   var body = document.getElementById('ccdBody');
   try {
@@ -2184,17 +2178,16 @@ async function ccdLoad() {
     _ccdWeek = d.week_start;
     var fd = function(x) { var p = x.split('-'); return p[2] + '/' + p[1]; };
     document.getElementById('ccdLabel').textContent = 'Tuần ' + fd(d.week_start) + ' – ' + fd(d.week_end) + (d.is_current ? ' (tuần này)' : '');
-    document.getElementById('ccdNext').disabled = d.is_current; document.getElementById('ccdPrev').disabled = !d.has_prev;
     var s = d.stats, ST = ChuyenCan.STATUS;
     var card = function(label, val, c, bg, sub) { return '<div style="flex:1;min-width:120px;background:' + bg + ';border-radius:12px;padding:10px 12px;"><div style="font-size:1.35rem;font-weight:800;color:' + c + ';line-height:1.1;">' + val + '</div><div style="font-size:.72rem;font-weight:700;color:' + c + ';">' + label + '</div>' + (sub ? '<div style="font-size:.66rem;color:#64748B;">' + sub + '</div>' : '') + '</div>'; };
     var rateBadge = function(r) { return r === null ? '<span class="text-muted">—</span>' : '<span class="badge" style="background:' + (r >= 90 ? '#DCFCE7;color:#166534' : r >= 75 ? '#FEF3C7;color:#92400E' : '#FEE2E2;color:#B91C1C') + ';">' + r + '%</span>'; };
     var h = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">' +
       card('Chuyên cần của lớp', s.rate === null ? '—' : s.rate + '%', '#0F766E', '#F0FDFA', s.students + ' học sinh · ' + s.classes + ' lớp học') +
-      card('Có mặt', s.P, '#166534', '#F0FDF4', 'lượt học') + card('Đi muộn', s.L, '#92400E', '#FFFBEB', s.students_late + ' học sinh') +
-      card('Vắng có phép', s.E, '#1E40AF', '#EFF6FF', '') + card('Vắng không phép', s.A, '#B91C1C', '#FEF2F2', s.students_with_absence + ' học sinh có vắng') +
+      card('C · Có đi học đúng giờ', s.P, '#166534', '#F0FDF4', 'lượt học') + card('T · Trễ', s.L, '#92400E', '#FFFBEB', s.students_late + ' học sinh') +
+      card('P · Vắng có phép', s.E, '#1E40AF', '#EFF6FF', '') + card('V · Vắng không phép', s.A, '#B91C1C', '#FEF2F2', s.students_with_absence + ' học sinh có vắng') +
       card('Đã điểm danh', s.coverage === null ? '—' : s.coverage + '%', '#475569', '#F8FAFC', s.marked + '/' + s.scheduled + ' lượt học') + '</div>';
     // absent / late detail grouped by date
-    h += '<div class="fw-bold mb-2" style="font-size:.88rem;color:#0f766e;"><i class="bi bi-person-x me-1"></i>Học sinh vắng / đi muộn trong tuần</div>';
+    h += '<div class="fw-bold mb-2" style="font-size:.88rem;color:#0f766e;"><i class="bi bi-person-x me-1"></i>Học sinh vắng / trễ trong tuần</div>';
     if (!d.detail.length) h += '<div class="text-muted mb-3" style="font-size:.82rem;"><i class="bi bi-emoji-smile me-1"></i>Không có học sinh nào vắng hoặc đi muộn trong tuần này.</div>';
     else {
       var byDate = {}; d.detail.forEach(function(r) { (byDate[r.date] = byDate[r.date] || []).push(r); });
@@ -2208,11 +2201,11 @@ async function ccdLoad() {
       }).join('') + '</div>';
     }
     // per student
-    h += '<div class="fw-bold mb-2" style="font-size:.88rem;color:#0f766e;"><i class="bi bi-people me-1"></i>Từng học sinh <span class="text-muted fw-normal" style="font-size:.74rem;">(bấm tên để xem chuyên cần theo tuần của em đó)</span></div><div style="overflow-x:auto;" class="mb-3"><table class="table table-sm align-middle mb-0" style="font-size:.82rem;"><thead><tr><th>Học sinh</th><th class="text-center">Số lớp</th><th class="text-center">Có mặt</th><th class="text-center">Muộn</th><th class="text-center">Vắng phép</th><th class="text-center">Vắng KP</th><th class="text-center">Chuyên cần</th></tr></thead><tbody>' +
+    h += '<div class="fw-bold mb-2" style="font-size:.88rem;color:#0f766e;"><i class="bi bi-people me-1"></i>Từng học sinh <span class="text-muted fw-normal" style="font-size:.74rem;">(bấm tên để xem chuyên cần theo tuần của em đó)</span></div><div style="overflow-x:auto;" class="mb-3"><table class="table table-sm align-middle mb-0" style="font-size:.82rem;"><thead><tr><th>Học sinh</th><th class="text-center">Số lớp</th><th class="text-center" title="Có đi học đúng giờ">C</th><th class="text-center" title="Trễ">T</th><th class="text-center" title="Vắng có phép">P</th><th class="text-center" title="Vắng không phép">V</th><th class="text-center">Chuyên cần</th></tr></thead><tbody>' +
       d.students.map(function(x) { return '<tr><td><button class="btn btn-link p-0 fw-semibold" style="font-size:.82rem;text-decoration:none;" onclick="viewHmAttendance(' + x.student_id + ',\'' + x.full_name.replace(/'/g, "\\'") + '\')">' + _attEsc(x.full_name) + '</button></td><td class="text-center text-muted">' + x.classes + '</td><td class="text-center">' + x.P + '</td><td class="text-center">' + x.L + '</td><td class="text-center">' + x.E + '</td><td class="text-center">' + (x.A ? '<b style="color:#B91C1C;">' + x.A + '</b>' : 0) + '</td><td class="text-center">' + rateBadge(x.rate) + '</td></tr>'; }).join('') + '</tbody></table></div>';
     // per class (môn)
     h += '<div class="fw-bold mb-2" style="font-size:.88rem;color:#0f766e;"><i class="bi bi-journal-check me-1"></i>Tham gia theo lớp học <span class="text-muted fw-normal" style="font-size:.74rem;">(các lớp mà học sinh lớp chủ nhiệm đang học)</span></div>' +
-      (d.classes.length ? '<div style="overflow-x:auto;" class="mb-3"><table class="table table-sm align-middle mb-0" style="font-size:.82rem;"><thead><tr><th>Lớp học</th><th>Giáo viên</th><th class="text-center">HS lớp mình</th><th class="text-center">Có mặt</th><th class="text-center">Muộn</th><th class="text-center">Vắng phép</th><th class="text-center">Vắng KP</th><th class="text-center">Chuyên cần</th></tr></thead><tbody>' +
+      (d.classes.length ? '<div style="overflow-x:auto;" class="mb-3"><table class="table table-sm align-middle mb-0" style="font-size:.82rem;"><thead><tr><th>Lớp học</th><th>Giáo viên</th><th class="text-center">HS lớp mình</th><th class="text-center" title="Có đi học đúng giờ">C</th><th class="text-center" title="Trễ">T</th><th class="text-center" title="Vắng có phép">P</th><th class="text-center" title="Vắng không phép">V</th><th class="text-center">Chuyên cần</th></tr></thead><tbody>' +
       d.classes.map(function(x) { return '<tr><td class="fw-semibold">' + _attEsc(x.label) + '<div style="font-size:.68rem;color:#94A3B8;font-weight:400;">' + _attEsc(x.slot) + '</div></td><td>' + _attEsc(x.teacher) + '</td><td class="text-center">' + x.students + '</td><td class="text-center">' + x.P + '</td><td class="text-center">' + x.L + '</td><td class="text-center">' + x.E + '</td><td class="text-center">' + (x.A ? '<b style="color:#B91C1C;">' + x.A + '</b>' : 0) + '</td><td class="text-center">' + rateBadge(x.rate) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="text-muted mb-3" style="font-size:.82rem;">Học sinh trong lớp chưa đăng ký lớp nào.</div>');
     // trend
     h += '<div class="fw-bold mb-2" style="font-size:.88rem;color:#0f766e;"><i class="bi bi-graph-up me-1"></i>Xu hướng ' + d.trend.length + ' tuần gần nhất</div><div style="display:flex;gap:8px;align-items:flex-end;height:96px;">' +

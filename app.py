@@ -9851,7 +9851,8 @@ def admin_manage_students_export():
 # ═══════════════════════════════════════════════════════════════════════════
 # Điểm danh từng buổi học
 # ═══════════════════════════════════════════════════════════════════════════
-ATT_STATUS = {"P": "Có mặt", "L": "Đi muộn", "E": "Vắng có phép", "A": "Vắng không phép"}
+# Mã lưu trong DB giữ nguyên (P/L/E/A); ký hiệu hiển thị: C=có mặt, T=trễ, P=vắng có phép, V=vắng không phép
+ATT_STATUS = {"P": "C · Có đi học đúng giờ", "L": "T · Trễ", "E": "P · Vắng có phép", "A": "V · Vắng không phép"}
 ATT_EDIT_DAYS = 7                  # a supervisor (giám thị) may (re)mark a session for this many days after it took place; admin has no limit
 ATT_WEEKS_BACK = 16                # how many weeks of class dates are offered in the picker
 
@@ -10862,7 +10863,7 @@ def admin_attendance_export():
     """Excel: 'Tổng hợp theo buổi' + 'Chi tiết học sinh' for the filtered sessions."""
     sessions_, _, (d_from, d_to) = _att_admin_sessions(request.args, limit=2000)
     wb = openpyxl.Workbook(); wb.remove(wb.active)
-    headers = ["STT", "Ngày", "Lớp học", "Giờ học", "Phòng", "Giáo viên", "Sĩ số", "Có mặt", "Đi muộn", "Vắng có phép", "Vắng không phép", "Người điểm danh", "Cập nhật"]
+    headers = ["STT", "Ngày", "Lớp học", "Giờ học", "Phòng", "Giáo viên", "Sĩ số", "C (Có đi học đúng giờ)", "T (Trễ)", "P (Vắng có phép)", "V (Vắng không phép)", "Người điểm danh", "Cập nhật"]
     rows = [[i, x["date"], x["label"], x["slot"], x["location"], x["teacher"], x["total"], x["P"], x["L"], x["E"], x["A"], x["marked_by"], x["updated_at"]]
             for i, x in enumerate(sessions_, 1)]
     _write_table_sheet(wb.create_sheet("Tổng hợp theo buổi"), f"Điểm danh từ {d_from.isoformat()} đến {d_to.isoformat()} ({len(sessions_)} buổi)",

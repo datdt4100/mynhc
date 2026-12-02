@@ -4,10 +4,10 @@
    Usage: ChuyenCan.mount(element, { weekUrl: '/student/attendance/week', weeksUrl: '/student/attendance/weeks', studentName: '' }) */
 (function () {
   var ST = {
-    P:       {l: 'Có mặt',          bg: '#DCFCE7', bd: '#22C55E', c: '#166534', i: 'check-circle-fill'},
-    L:       {l: 'Đi muộn',         bg: '#FEF3C7', bd: '#F59E0B', c: '#92400E', i: 'clock-fill'},
-    E:       {l: 'Vắng có phép',    bg: '#DBEAFE', bd: '#3B82F6', c: '#1E40AF', i: 'envelope-check-fill'},
-    A:       {l: 'Vắng không phép', bg: '#FEE2E2', bd: '#EF4444', c: '#B91C1C', i: 'x-circle-fill'},
+    P:       {l: 'C · Có đi học đúng giờ',          bg: '#DCFCE7', bd: '#22C55E', c: '#166534', i: 'check-circle-fill'},
+    L:       {l: 'T · Trễ',         bg: '#FEF3C7', bd: '#F59E0B', c: '#92400E', i: 'clock-fill'},
+    E:       {l: 'P · Vắng có phép',    bg: '#DBEAFE', bd: '#3B82F6', c: '#1E40AF', i: 'envelope-check-fill'},
+    A:       {l: 'V · Vắng không phép', bg: '#FEE2E2', bd: '#EF4444', c: '#B91C1C', i: 'x-circle-fill'},
     pending: {l: 'Chưa điểm danh',  bg: '#F8FAFC', bd: '#CBD5E1', c: '#64748B', i: 'hourglass-split'},
     none:    {l: 'Không có trong danh sách', bg: '#F8FAFC', bd: '#E2E8F0', c: '#94A3B8', i: 'dash-circle'},
     future:  {l: 'Chưa đến',        bg: '#FFFFFF', bd: '#E2E8F0', c: '#CBD5E1', i: 'calendar'}
@@ -92,7 +92,7 @@
     function loadWeeks() {
       fetch(opts.weeksUrl + '?n=12').then(function (r) { return r.json(); }).then(function (d) {
         if (!d.ok) throw new Error();
-        $('weeks').innerHTML = '<table class="cc-wk"><thead><tr><th>Tuần</th><th class="c">Có mặt</th><th class="c">Muộn</th><th class="c">Vắng phép</th><th class="c">Vắng KP</th><th class="c">Chưa điểm danh</th><th class="c">Chuyên cần</th><th></th></tr></thead><tbody>' +
+        $('weeks').innerHTML = '<table class="cc-wk"><thead><tr><th>Tuần</th><th class="c" title="Có đi học đúng giờ">C</th><th class="c" title="Trễ">T</th><th class="c" title="Vắng có phép">P</th><th class="c" title="Vắng không phép">V</th><th class="c">Chưa điểm danh</th><th class="c">Chuyên cần</th><th></th></tr></thead><tbody>' +
           d.weeks.slice().reverse().map(function (w) {
             var sel = w.week_start === week;
             var rate = w.rate === null ? '<span style="color:#94A3B8">—</span>' : '<span class="cc-rate" style="background:' + (w.rate >= 90 ? '#DCFCE7;color:#166534' : w.rate >= 75 ? '#FEF3C7;color:#92400E' : '#FEE2E2;color:#B91C1C') + '">' + w.rate + '%</span>';

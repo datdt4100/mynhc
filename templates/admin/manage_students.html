@@ -44,7 +44,9 @@
         Số môn đã đăng ký của từng học sinh · bấm <i class="bi bi-eye"></i> để xem chi tiết lớp và xoá khỏi lớp
       </div>
     </div>
-    <a id="btnExport" class="btn btn-sm btn-success fw-semibold ms-auto" style="border-radius:8px;font-size:.78rem;" href="{{ url_for('admin_manage_students_export', **request.args) }}"
+    <button type="button" class="btn btn-sm fw-semibold ms-auto" style="border-radius:8px;font-size:.78rem;border:1.5px solid #0D9488;color:#0F766E;background:#F0FDFA;" onclick="openStuAttDash()"
+            title="Dashboard chuyên cần theo tuần và tổng hợp của học sinh"><i class="bi bi-clipboard-data me-1"></i>Thống kê chuyên cần</button>
+    <a id="btnExport" class="btn btn-sm btn-success fw-semibold" style="border-radius:8px;font-size:.78rem;" href="{{ url_for('admin_manage_students_export', **request.args) }}"
        title="Xuất Excel danh sách đang hiển thị: mỗi lớp 1 sheet, kèm sheet tổng hợp thống kê"><i class="bi bi-file-earmark-excel me-1"></i>Xuất Excel</a>
     <span id="headBadge" style="background:#FFF7ED;border:1.5px solid #FED7AA;color:#C2410C;font-size:.75rem;font-weight:700;padding:4px 12px;border-radius:20px;">
       {{ total }} / {{ all_total }} học sinh
@@ -147,7 +149,7 @@
             <th style="padding:10px 12px;color:#475569;background:#F8FAFC;">Họ và tên</th>
             <th class="col-cls" style="padding:10px 12px;width:100px;color:#475569;background:#F8FAFC;">Lớp</th>
             <th style="padding:10px 12px;width:130px;text-align:center;color:#475569;background:#F8FAFC;">Số môn đăng ký</th>
-            <th style="padding:10px 12px;width:110px;text-align:center;color:#475569;background:#F8FAFC;">Thao tác</th>
+            <th style="padding:10px 12px;width:150px;text-align:center;color:#475569;background:#F8FAFC;">Thao tác</th>
           </tr>
         </thead>
         <tbody>
@@ -174,6 +176,9 @@
               <button type="button" class="btn btn-sm" style="border:1.5px solid #3B82F6;color:#2563EB;border-radius:8px;padding:2px 8px;"
                       title="Xem chi tiết các lớp đã đăng ký" aria-label="Xem chi tiết"
                       onclick="openStudent({{ s.id }}, '{{ s.full_name | name_fmt | e }}', this)"><i class="bi bi-eye"></i></button>
+              <button type="button" class="btn btn-sm ms-1" style="border:1.5px solid #0D9488;color:#0F766E;border-radius:8px;padding:2px 8px;"
+                      title="Xem chuyên cần theo tuần" aria-label="Chuyên cần"
+                      onclick="StudentAtt.openModal({base: '/admin/attendance', id: {{ s.id }}, name: '{{ s.full_name | name_fmt | e }}'})"><i class="bi bi-calendar-check"></i></button>
               <button type="button" class="btn btn-sm ms-1" style="border:1.5px solid #8B5CF6;color:#7C3AED;border-radius:8px;padding:2px 8px;"
                       title="Xem lịch sử thao tác" aria-label="Lịch sử thao tác"
                       onclick="openLog({{ s.id }}, '{{ s.full_name | name_fmt | e }}')"><i class="bi bi-clock-history"></i></button>
@@ -227,6 +232,8 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/chuyencan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/classatt.js') }}"></script>
 <script>
 /* per-class counts in the separator rows (re-run after every list refresh) */
 function initList() {
@@ -310,6 +317,19 @@ function jumpToClass(cls) {
 }
 const _esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 let _curRow = null;
+function openStuAttDash() {
+  var el = document.getElementById('modalStuAttDash');
+  if (!el) {
+    el = document.createElement('div'); el.className = 'modal fade'; el.id = 'modalStuAttDash'; el.tabIndex = -1;
+    el.innerHTML = '<div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable"><div class="modal-content" style="border-radius:16px;overflow:hidden;">' +
+      '<div class="modal-header" style="background:linear-gradient(135deg,#0F766E,#14B8A6);border:none;"><h5 class="modal-title fw-bold text-white"><i class="bi bi-clipboard-data me-2"></i>Dashboard chuyên cần</h5>' +
+      '<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div><div class="modal-body"><div id="stuAttDashRoot"></div></div></div></div>';
+    document.body.appendChild(el);
+  }
+  document.getElementById('stuAttDashRoot').innerHTML = '';
+  AttSummary.mountTabs(document.getElementById('stuAttDashRoot'), {base: '/admin/attendance', scope: 'student', weekly: function (r) { StudentDash.mount(r, {base: '/admin/attendance'}); }});
+  bootstrap.Modal.getOrCreateInstance(el).show();
+}
 
 function _setCount(n) {
   if (!_curRow) return;

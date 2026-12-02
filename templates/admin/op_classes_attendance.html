@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Quản lý lớp học — Quản trị lớp học{% endblock %}
+{% block hero %}{% endblock %}
+{% block head %}{% include "admin/_op_list_css.html" %}{% endblock %}
+{% block content %}
+{% set op_active = 'classes' %}{% set op_title = 'Quản lý lớp học' %}{% set op_icon = 'bi-mortarboard' %}
+<div class="container rg-container pb-5">
+{% include "admin/_op_nav.html" %}
+<div style="max-width:1250px;margin:0 auto;padding:8px 0 28px;">
+  <div style="background:#F0FDFA;border:1.5px solid #99F6E4;color:#115E59;border-radius:12px;padding:10px 14px;font-size:.8rem;margin-bottom:12px;">
+    <i class="bi bi-info-circle me-1"></i>Chọn tuần, bấm vào một lớp để <b>xem hoặc điểm danh</b>. Giám thị sửa được điểm danh trong vòng <b>7 ngày</b> kể từ buổi học;
+    quá hạn chỉ xem được, cần sửa hãy liên hệ quản trị viên. Giáo viên bộ môn không điểm danh, chỉ xem.
+  </div>
+  <div style="background:#fff;border:1.5px solid #E2E8F0;border-radius:12px;padding:14px 16px;"><div id="clsDash"></div></div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/chuyencan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/classatt.js') }}"></script>
+<script>ClassDash.mount(document.getElementById('clsDash'), {base: '/op/attendance'});</script>
+{% endblock %}

@@ -172,6 +172,9 @@
       {% if pending_confirms %}<span class="badge rounded-pill bg-danger ms-1" id="confirm-tab-badge" style="font-size:.68rem;">{{ pending_confirms | length }}</span>{% endif %}
     </button>
     {% endif %}
+    <button id="btn-att" class="tab-btn" onclick="showTab('att')">
+      <i class="bi bi-calendar-check"></i>Chuyên cần
+    </button>
   </div>
   {% if reg_locked %}
   <div class="alert d-flex align-items-center gap-2 mb-4 reveal" role="alert"
@@ -353,6 +356,14 @@
   </div>{# /section-card #}
 
   </div>{# end #tab-schedule #}
+
+  {# ══════════ TAB — CHUYÊN CẦN (own attendance, read-only, week by week; shared component static/js/chuyencan.js) ══════════ #}
+  <div id="tab-att" style="display:none;">
+    <div class="section-card">
+      <div class="section-card-header" style="padding:12px 16px;font-weight:700;color:#0f766e;"><i class="bi bi-calendar-check me-2"></i>Chuyên cần</div>
+      <div id="ccStudentRoot" style="padding:6px 12px 12px;"></div>
+    </div>
+  </div>
 
   {# ══════════════════════════════════════════════════════════
      TAB 2 — REGISTRATION
@@ -731,6 +742,7 @@
 
 {# ── Scripts ─────────────────────────────────────────────────── #}
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/chuyencan.js') }}"></script>
 <script>
 /* ── Answer a registration made by the school ──────────────── */
 window.answerConfirm = function(classId, action, name) {
@@ -758,6 +770,8 @@ window.answerConfirm = function(classId, action, name) {
 window.showTab = function(tab) {
   document.getElementById('tab-schedule').style.display = tab === 'schedule' ? '' : 'none';
   document.getElementById('tab-enroll').style.display   = tab === 'enroll'   ? '' : 'none';
+  document.getElementById('tab-att').style.display      = tab === 'att'      ? '' : 'none';
+  if (tab === 'att') loadStudentAttendance();
   document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
   var btn = document.getElementById('btn-' + tab);
   if (btn) btn.classList.add('active');
@@ -769,6 +783,13 @@ window.showTab = function(tab) {
   });
   try { localStorage.setItem('student_tab', tab); } catch(e) {}
 };
+
+/* ── Chuyên cần (shared component) ── */
+var _ccMounted = null;
+function loadStudentAttendance() {
+  if (_ccMounted) { _ccMounted.reload(); return; }
+  _ccMounted = ChuyenCan.mount(document.getElementById('ccStudentRoot'), {weekUrl: '/student/attendance/week', weeksUrl: '/student/attendance/weeks'});
+}
 
 async function refreshStudentSchedule() {
   var calOuter = document.getElementById('student-cal-outer');
@@ -788,7 +809,9 @@ async function refreshStudentSchedule() {
   try { saved = localStorage.getItem('student_tab') || 'schedule'; } catch(e) {}
   if (saved !== 'schedule') {
     document.getElementById('tab-schedule').style.display = 'none';
-    document.getElementById('tab-enroll').style.display   = '';
+    document.getElementById('tab-enroll').style.display   = saved === 'enroll' ? '' : 'none';
+    document.getElementById('tab-att').style.display      = saved === 'att' ? '' : 'none';
+    if (saved === 'att') loadStudentAttendance();
     var btn = document.getElementById('btn-' + saved);
     document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
     if (btn) btn.classList.add('active');

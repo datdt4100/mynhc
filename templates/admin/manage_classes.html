@@ -36,6 +36,10 @@
     <h1 style="font-size:1.1rem;font-weight:800;color:#0c4a6e;margin:0;flex:1;">
       <i class="bi bi-mortarboard-fill me-2" style="color:#16A34A;"></i>Quản lý lớp học
     </h1>
+    <button type="button" class="btn btn-sm flex-shrink-0" style="font-size:.74rem;border-radius:8px;white-space:nowrap;border:1.5px solid #0D9488;color:#0F766E;background:#F0FDFA;font-weight:700;"
+            onclick="openAttDashboard()" title="Dashboard điểm danh theo tuần và tổng hợp của tất cả lớp">
+      <i class="bi bi-clipboard-data me-1"></i>Thống kê điểm danh
+    </button>
     <a href="/admin/manage-classes/export-all" class="btn btn-sm btn-success flex-shrink-0"
        style="font-size:.74rem;border-radius:8px;white-space:nowrap;" title="Xuất toàn bộ lớp ra 1 file Excel">
       <i class="bi bi-file-earmark-excel-fill me-1"></i>Xuất Excel
@@ -187,7 +191,24 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/chuyencan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/classatt.js') }}"></script>
 <script>
+/* Điểm danh: weekly dashboard of every class (a row opens that class, week by week) */
+function openAttDashboard() {
+  var el = document.getElementById('modalAttDash');
+  if (!el) {
+    el = document.createElement('div'); el.className = 'modal fade'; el.id = 'modalAttDash'; el.tabIndex = -1;
+    el.innerHTML = '<div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable"><div class="modal-content" style="border-radius:16px;overflow:hidden;">' +
+      '<div class="modal-header" style="background:linear-gradient(135deg,#0F766E,#14B8A6);border:none;"><h5 class="modal-title fw-bold text-white"><i class="bi bi-clipboard-data me-2"></i>Dashboard điểm danh</h5>' +
+      '<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div><div class="modal-body"><div id="attDashRoot"></div></div></div></div>';
+    document.body.appendChild(el);
+  }
+  document.getElementById('attDashRoot').innerHTML = '';
+  AttSummary.mountTabs(document.getElementById('attDashRoot'), {base: '/admin/attendance', scope: 'class', weekly: function (r) { ClassDash.mount(r, {base: '/admin/attendance'}); }});
+  bootstrap.Modal.getOrCreateInstance(el).show();
+}
+
 let _allClasses   = [];
 let _filterGrade  = null;
 let _filterSubject = null;
@@ -340,6 +361,9 @@ function _renderClasses() {
               <button type="button" class="btn btn-sm flex-shrink-0 ms-1" title="Điều chỉnh thông tin lớp"
                       style="width:26px;height:26px;padding:0;border-radius:7px;border:1.5px solid #BFDBFE;background:#EFF6FF;color:#1D4ED8;line-height:1;"
                       onclick="event.stopPropagation(); _openClassEdit(${c.id})"><i class="bi bi-pencil-fill" style="font-size:.7rem;"></i></button>
+              <button type="button" class="btn btn-sm flex-shrink-0 ms-1" title="Xem / sửa điểm danh của lớp theo tuần"
+                      style="width:26px;height:26px;padding:0;border-radius:7px;border:1.5px solid #99F6E4;background:#F0FDFA;color:#0F766E;line-height:1;"
+                      onclick="event.stopPropagation(); ClassAtt.openModal({base: '/admin/attendance', classId: ${c.id}})"><i class="bi bi-clipboard-check" style="font-size:.7rem;"></i></button>
               <button type="button" class="btn btn-sm flex-shrink-0 ms-1" title="Đổi giờ học của lớp"
                       style="width:26px;height:26px;padding:0;border-radius:7px;border:1.5px solid #FDE68A;background:#FFFBEB;color:#B45309;line-height:1;"
                       onclick="event.stopPropagation(); _openReschedule(${c.id})"><i class="bi bi-clock-history" style="font-size:.7rem;"></i></button>

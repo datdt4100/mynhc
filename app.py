@@ -17,7 +17,7 @@ from flask import (
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import (
     create_engine, MetaData, Table, Column, Integer, Text,
-    insert, select, update, delete, and_, or_, func, text
+    insert, select, update, delete, and_, or_, func, text, UniqueConstraint
 )
 from sqlalchemy.exc import IntegrityError
 import openpyxl
@@ -261,6 +261,8 @@ operators = Table(
     Column("perm_room_assign",      Integer, nullable=False, server_default="0"),
     Column("perm_room_swap",        Integer, nullable=False, server_default="0"),
     Column("perm_room_schedule",    Integer, nullable=False, server_default="0"),   # edit room busy / free only
+    Column("perm_attendance_view",  Integer, nullable=False, server_default="0"),   # read-only attendance overview
+    Column("perm_attendance_mark",  Integer, nullable=False, server_default="0"),   # take / edit attendance per class (within 7 days)
     Column("perm_student_view",     Integer, nullable=False, server_default="0"),
     Column("perm_student_export",   Integer, nullable=False, server_default="0"),
     Column("perm_delete_students",  Integer, nullable=False, server_default="0"),
@@ -287,6 +289,43 @@ student_enroll_log = Table(
     Column("action", Text, nullable=False),        # A | D | Y (accepted) | N (declined)
     Column("ts", Text, nullable=False),
     Column("note", Text, nullable=True),           # N rows: 'admin' or 'gvcn:<teacher_id>' = who proposed the declined class
+)
+
+# Attendance (điểm danh): one row per student per class session (= a calendar date on the class's weekday)
+attendance_sessions = Table(
+    "attendance_sessions", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("class_id", Integer, nullable=False),
+    Column("session_date", Text, nullable=False),          # YYYY-MM-DD
+    Column("marked_by", Text, nullable=True),              # 'teacher:<id>' | 'admin' | 'op:<id>'
+    Column("marked_at", Text, nullable=True),
+    Column("updated_at", Text, nullable=True),
+    UniqueConstraint("class_id", "session_date", name="uq_att_session"),
+)
+attendance = Table(
+    "attendance", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("class_id", Integer, nullable=False),
+    Column("student_id", Integer, nullable=False),
+    Column("session_date", Text, nullable=False),
+    Column("status", Text, nullable=False),                # P present | L late | E excused absence | A unexcused absence
+    Column("note", Text, nullable=True),
+    Column("updated_by", Text, nullable=True),
+    Column("updated_at", Text, nullable=True),
+    UniqueConstraint("class_id", "student_id", "session_date", name="uq_att_row"),
+)
+attendance_log = Table(
+    "attendance_log", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("class_id", Integer, nullable=False),
+    Column("student_id", Integer, nullable=False),
+    Column("session_date", Text, nullable=False),
+    Column("old_status", Text, nullable=True),
+    Column("new_status", Text, nullable=False),
+    Column("old_note", Text, nullable=True),
+    Column("new_note", Text, nullable=True),
+    Column("actor", Text, nullable=False),
+    Column("ts", Text, nullable=False),
 )
 
 password_reset_tokens = Table("password_reset_tokens", metadata,
@@ -349,6 +388,8 @@ def init_db():
             "ALTER TABLE operators ADD COLUMN perm_room_assign      INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_room_swap        INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_room_schedule    INTEGER DEFAULT 0",
+            "ALTER TABLE operators ADD COLUMN perm_attendance_view  INTEGER DEFAULT 0",
+            "ALTER TABLE operators ADD COLUMN perm_attendance_mark  INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_student_view     INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_student_export   INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_manage_teachers  INTEGER DEFAULT 0",
@@ -1625,6 +1666,8 @@ def login_step2():
         session["op_perm_room_assign"]      = bool(op.perm_room_assign)
         session["op_perm_room_swap"]        = bool(op.perm_room_swap)
         session["op_perm_room_schedule"]    = bool(op.perm_room_schedule)
+        session["op_perm_attendance_view"]  = bool(op.perm_attendance_view)
+        session["op_perm_attendance_mark"]  = bool(op.perm_attendance_mark)
         session["op_perm_student_view"]     = bool(op.perm_student_view)
         session["op_perm_student_export"]   = bool(op.perm_student_export)
         session["op_perm_manage_teachers"]  = bool(op.perm_manage_teachers)
@@ -1833,6 +1876,7 @@ def teacher_dashboard():
         homeroom_class = None
         homeroom_students = []
         enrolled_counts_by_student = {}
+        att_counts_by_student = {}
         if teacher_row:
             hroom = conn.execute(
                 select(homeroom_classes).where(and_(
@@ -1856,6 +1900,7 @@ def teacher_dashboard():
                         .group_by(enrollments.c.student_id)
                     ).fetchall()
                     enrolled_counts_by_student = {r.student_id: r.cnt for r in _cnt_rows}
+                    att_counts_by_student = _att_absence_counts(conn, _stu_ids)
 
     # Build schedule grid for Outlook-style calendar
     schedule = {}
@@ -1888,6 +1933,7 @@ def teacher_dashboard():
         homeroom_class=homeroom_class,
         homeroom_students=homeroom_students,
         enrolled_counts_by_student=enrolled_counts_by_student,
+        att_counts_by_student=att_counts_by_student,
         gvcn_col_settings=get_gvcn_col_settings(),
         day_name=day_name,
         session_label=session_label,
@@ -5138,6 +5184,8 @@ def admin_operators_create():
     perm_room_assign     = 1 if request.form.get("perm_room_assign")     else 0
     perm_room_swap       = 1 if request.form.get("perm_room_swap")       else 0
     perm_room_schedule   = 1 if request.form.get("perm_room_schedule")   else 0
+    perm_attendance_view = 1 if request.form.get("perm_attendance_view") else 0
+    perm_attendance_mark = 1 if request.form.get("perm_attendance_mark") else 0
     perm_student_view    = 1 if request.form.get("perm_student_view")    else 0
     # Tải DS / Xoá HS là quyền cấp dưới của "Xem DS học sinh"
     perm_student_export  = 1 if (perm_student_view and request.form.get("perm_student_export")) else 0
@@ -5148,7 +5196,7 @@ def admin_operators_create():
         with engine.begin() as conn:
             conn.execute(insert(operators).values(
                 full_name=full_name, login_code=login_code, password_hash=pw_hash,
-                perm_room_assign=perm_room_assign, perm_room_swap=perm_room_swap, perm_room_schedule=perm_room_schedule,
+                perm_room_assign=perm_room_assign, perm_room_swap=perm_room_swap, perm_room_schedule=perm_room_schedule, perm_attendance_view=perm_attendance_view, perm_attendance_mark=perm_attendance_mark,
                 perm_student_view=perm_student_view, perm_student_export=perm_student_export,
                 perm_manage_teachers=perm_manage_teachers, perm_manage_students=perm_manage_students,
                 perm_delete_students=perm_delete_students,
@@ -5189,6 +5237,8 @@ def admin_operators_update_perms(op_id):
             perm_room_assign     = 1 if data.get("perm_room_assign")     else 0,
             perm_room_swap       = 1 if data.get("perm_room_swap")       else 0,
             perm_room_schedule   = 1 if data.get("perm_room_schedule")   else 0,
+            perm_attendance_view = 1 if data.get("perm_attendance_view") else 0,
+            perm_attendance_mark = 1 if data.get("perm_attendance_mark") else 0,
             perm_student_view    = 1 if data.get("perm_student_view")    else 0,
             perm_student_export  = 1 if (data.get("perm_student_view") and data.get("perm_student_export")) else 0,
             perm_manage_teachers = 1 if data.get("perm_manage_teachers") else 0,
@@ -6608,10 +6658,13 @@ def api_teacher_homeroom_students():
                 .group_by(enrollments.c.student_id)
             ).fetchall()
             _cnt_map = {r.student_id: r.cnt for r in _cnt_rows}
+        att_map = _att_absence_counts(conn, [x.id for x in hs]) if hs else {}
         result = []
         for s in hs:
             cnt = _cnt_map.get(s.id, 0)
             result.append({
+                "absent": att_map.get(s.id, {}).get("abs", 0),
+                "late": att_map.get(s.id, {}).get("late", 0),
                 "id": s.id,
                 "full_name": _name_fmt(s.full_name),
                 "cccd": s.cccd,
@@ -7869,6 +7922,35 @@ def op_room_detail():
                            perm_manage_teachers=_op_has_perm("manage_teachers"),
                            perm_manage_students=_op_has_perm("manage_students"),
                            api_class_page=url_for("op_class_students_page", class_id=0).rsplit("/", 1)[0] + "/")
+
+
+@app.route("/op/attendance")
+@operator_required
+def op_attendance():
+    """Read-only overview of the attendance results (needs the 'Xem điểm danh' permission)."""
+    if not _op_has_perm("attendance_view"):
+        return "Không có quyền xem điểm danh.", 403
+    sessions_, subjects_all, (d_from, d_to) = _att_admin_sessions(request.args)
+    return render_template("admin/attendance.html", sessions=sessions_, subjects=subjects_all, d_from=d_from.isoformat(), d_to=d_to.isoformat(),
+                           grade=request.args.get("grade", type=int), subject=request.args.get("subject", ""),
+                           teacher=request.args.get("teacher", ""), readonly=True, base="/op/attendance", statuses=ATT_STATUS)
+
+
+@app.route("/op/classes-attendance")
+@operator_required
+def op_classes_attendance():
+    """'Quản lý lớp học' tab of the giám thị: every class with its weekly attendance status; click a class to view / take attendance."""
+    if not _op_has_perm("attendance_mark"):
+        return "Không có quyền điểm danh lớp học.", 403
+    return render_template("admin/op_classes_attendance.html")
+
+
+@app.route("/op/attendance/session")
+@operator_required
+def op_attendance_session():
+    if not _op_has_perm("attendance_view"):
+        return jsonify(ok=False, error="Không có quyền xem điểm danh."), 403
+    return admin_attendance_session.__wrapped__()
 
 
 @app.route("/op/rooms/busy-set", methods=["POST"])
@@ -9775,6 +9857,979 @@ def admin_manage_students_export():
         _write_table_sheet(wsc, f"Lớp {cn} — {len(lst)} học sinh ({desc_txt})", headers, data, widths)
     buf = io.BytesIO(); wb.save(buf); buf.seek(0)
     return send_file(buf, as_attachment=True, download_name=f"quan_ly_hoc_sinh_{now_vn()[:10]}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Điểm danh từng buổi học
+# ═══════════════════════════════════════════════════════════════════════════
+ATT_STATUS = {"P": "Có mặt", "L": "Đi muộn", "E": "Vắng có phép", "A": "Vắng không phép"}
+ATT_EDIT_DAYS = 7                  # a supervisor (giám thị) may (re)mark a session for this many days after it took place; admin has no limit
+ATT_WEEKS_BACK = 16                # how many weeks of class dates are offered in the picker
+
+
+def _today_vn():
+    return datetime.now(_VN_TZ).date()
+
+
+def _att_parse_date(txt):
+    try:
+        return datetime.strptime(str(txt)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _att_class_dates(cls, today=None, weeks=ATT_WEEKS_BACK):
+    """Dates (newest first) of a class's weekly sessions up to today. day_of_week 2..7 = Monday..Saturday."""
+    today = today or _today_vn()
+    out = []
+    for i in range(weeks * 7 + 1):
+        d = today - timedelta(days=i)
+        if d.weekday() + 2 == cls.day_of_week:
+            out.append(d)
+    return out
+
+
+def _att_can_edit(role, d, today=None):
+    """Who may mark / change a session: admin any past or current date; giám thị with the 'Điểm danh lớp học' permission
+    within ATT_EDIT_DAYS days; subject teachers and view-only roles never (attendance is taken by the supervisors)."""
+    today = today or _today_vn()
+    if d > today:
+        return False
+    if role == "admin":
+        return True
+    if role == "op_mark":
+        return (today - d).days <= ATT_EDIT_DAYS
+    return False
+
+
+def _att_role():
+    """Role used for the shared attendance API: admin | op_mark | op_view | teacher | None."""
+    if session.get("is_admin"):
+        return "admin"
+    ut = session.get("user_type")
+    if ut == "operator":
+        if session.get("op_perm_attendance_mark"):
+            return "op_mark"
+        if session.get("op_perm_attendance_view"):
+            return "op_view"
+    if ut == "teacher":
+        return "teacher"
+    return None
+
+
+def _att_roster(conn, class_id):
+    """Students who count as registered in the class (an unconfirmed proposal is not a registration)."""
+    return conn.execute(
+        select(students.c.id, students.c.full_name, students.c.class_name, students.c.cccd)
+        .select_from(students.join(enrollments, enrollments.c.student_id == students.c.id))
+        .where(and_(enrollments.c.class_id == class_id, _registered_clause()))
+        .order_by(students.c.class_name, students.c.full_name)).fetchall()
+
+
+def _att_session_payload(conn, cls, d):
+    """Roster + saved statuses for one session date. Students without a saved row default to 'P' (present)."""
+    ds = d.isoformat()
+    saved = {r.student_id: r for r in conn.execute(
+        select(attendance).where(and_(attendance.c.class_id == cls.id, attendance.c.session_date == ds))).fetchall()}
+    sess_row = conn.execute(select(attendance_sessions).where(and_(
+        attendance_sessions.c.class_id == cls.id, attendance_sessions.c.session_date == ds))).fetchone()
+    roster = list(_att_roster(conn, cls.id))
+    ids = {r.id for r in roster}
+    extra = [sid for sid in saved if sid not in ids]            # marked earlier, no longer registered
+    if extra:
+        roster += conn.execute(select(students.c.id, students.c.full_name, students.c.class_name, students.c.cccd)
+                               .where(students.c.id.in_(extra))).fetchall()
+    rows = []
+    for r in roster:
+        sv = saved.get(r.id)
+        rows.append({"student_id": r.id, "full_name": _name_fmt(r.full_name), "class_name": r.class_name or "",
+                     "status": sv.status if sv else "P", "note": (sv.note if sv else "") or "",
+                     "saved": sv is not None, "left": r.id in extra})
+    rows.sort(key=lambda x: (x["class_name"], _fold(x["full_name"])))
+    return {"date": ds, "taken": sess_row is not None, "marked_by": sess_row.marked_by if sess_row else None,
+            "marked_at": sess_row.marked_at if sess_row else None, "students": rows}
+
+
+def _att_actor_label(actor):
+    actor = actor or ""
+    if actor.startswith("teacher:"):
+        with engine.connect() as conn:
+            t = conn.execute(select(teachers.c.full_name).where(teachers.c.id == int(actor.split(":")[1] or 0))).fetchone()
+        return f"GV {_name_fmt(t.full_name)}" if t else "Giáo viên"
+    if actor.startswith("op:"):
+        with engine.connect() as conn:
+            o = conn.execute(select(operators.c.full_name).where(operators.c.id == int(actor.split(":")[1] or 0))).fetchone()
+        return f"Giám thị {_name_fmt(o.full_name)}" if o else "Giám thị"
+    return "Quản trị viên" if actor == "admin" else (actor or "—")
+
+
+def _att_save(conn, cls, d, records, actor):
+    """Upsert one session's statuses. records: [{student_id, status, note}]. Only students of the class may be marked.
+    Every change of status / note is written to attendance_log. Returns (saved_count, changed_count)."""
+    ds, ts = d.isoformat(), now_vn()
+    valid_ids = {r.id for r in _att_roster(conn, cls.id)} | {r.student_id for r in conn.execute(
+        select(attendance.c.student_id).where(and_(attendance.c.class_id == cls.id, attendance.c.session_date == ds))).fetchall()}
+    existing = {r.student_id: r for r in conn.execute(
+        select(attendance).where(and_(attendance.c.class_id == cls.id, attendance.c.session_date == ds))).fetchall()}
+    saved = changed = 0
+    for rec in records:
+        try:
+            sid, status = int(rec.get("student_id")), str(rec.get("status") or "P").upper()
+        except (TypeError, ValueError):
+            continue
+        if sid not in valid_ids or status not in ATT_STATUS:
+            continue
+        note = (rec.get("note") or "").strip()[:200] or None
+        old = existing.get(sid)
+        if old is None:
+            conn.execute(insert(attendance).values(class_id=cls.id, student_id=sid, session_date=ds, status=status,
+                                                   note=note, updated_by=actor, updated_at=ts))
+            conn.execute(insert(attendance_log).values(class_id=cls.id, student_id=sid, session_date=ds, old_status=None,
+                                                       new_status=status, old_note=None, new_note=note, actor=actor, ts=ts))
+            changed += 1
+        elif old.status != status or (old.note or None) != note:
+            conn.execute(update(attendance).where(attendance.c.id == old.id)
+                         .values(status=status, note=note, updated_by=actor, updated_at=ts))
+            conn.execute(insert(attendance_log).values(class_id=cls.id, student_id=sid, session_date=ds, old_status=old.status,
+                                                       new_status=status, old_note=old.note, new_note=note, actor=actor, ts=ts))
+            changed += 1
+        saved += 1
+    sess = conn.execute(select(attendance_sessions).where(and_(
+        attendance_sessions.c.class_id == cls.id, attendance_sessions.c.session_date == ds))).fetchone()
+    if sess is None:
+        conn.execute(insert(attendance_sessions).values(class_id=cls.id, session_date=ds, marked_by=actor, marked_at=ts, updated_at=ts))
+    elif changed:
+        conn.execute(update(attendance_sessions).where(attendance_sessions.c.id == sess.id).values(updated_at=ts))
+    return saved, changed
+
+
+def _att_absence_counts(conn, student_ids):
+    """{student_id: {"abs": excused + unexcused absences, "late": late}} over every marked session."""
+    out = {}
+    ids = list(student_ids)
+    for i in range(0, len(ids), 500):
+        for r in conn.execute(select(attendance.c.student_id, attendance.c.status, func.count().label("n"))
+                              .where(and_(attendance.c.student_id.in_(ids[i:i + 500]), attendance.c.status != "P"))
+                              .group_by(attendance.c.student_id, attendance.c.status)).fetchall():
+            d = out.setdefault(r.student_id, {"abs": 0, "late": 0})
+            if r.status == "L": d["late"] += r.n
+            else: d["abs"] += r.n
+    return out
+
+
+def _att_class_label(c):
+    return f"Khối {c.grade} · {c.subject or '—'}" + (f" · {c.chuyen_de}" if c.chuyen_de else " · Cơ bản")
+
+
+def _att_slot_text(c):
+    return f"{day_name(c.day_of_week)} {session_label(c.session_type, c.start_session, c.duration)}"
+
+
+# ── Giáo viên bộ môn ───────────────────────────────────────────────────────
+def _att_teacher_class(conn, class_id):
+    return conn.execute(select(classes).where(and_(classes.c.id == class_id, classes.c.teacher_id == session["user_id"]))).fetchone()
+
+
+@app.route("/api/teacher/attendance/classes")
+@teacher_required
+def api_teacher_attendance_classes():
+    """The teacher's classes with their roster size and the latest session that has been marked."""
+    tid, today = session["user_id"], _today_vn()
+    with engine.connect() as conn:
+        cls_rows = conn.execute(select(classes).where(classes.c.teacher_id == tid)
+                                .order_by(classes.c.grade, classes.c.day_of_week, classes.c.session_type, classes.c.start_session)).fetchall()
+        n_by = {r.class_id: r.n for r in conn.execute(
+            select(enrollments.c.class_id, func.count().label("n")).where(_registered_clause()).group_by(enrollments.c.class_id)).fetchall()}
+        last = {r.class_id: r.d for r in conn.execute(
+            select(attendance_sessions.c.class_id, func.max(attendance_sessions.c.session_date).label("d"))
+            .group_by(attendance_sessions.c.class_id)).fetchall()}
+        n_sessions = {r.class_id: r.n for r in conn.execute(
+            select(attendance_sessions.c.class_id, func.count().label("n")).group_by(attendance_sessions.c.class_id)).fetchall()}
+    out = []
+    for c in cls_rows:
+        dates = _att_class_dates(c, today, 1)
+        out.append({"id": c.id, "label": _att_class_label(c), "slot": _att_slot_text(c), "location": c.location or "",
+                    "grade": c.grade, "students": n_by.get(c.id, 0), "last_marked": last.get(c.id), "sessions": n_sessions.get(c.id, 0),
+                    "today_is_class_day": c.day_of_week == today.weekday() + 2,
+                    "today_taken": False})
+    # mark which classes already have today's session
+    with engine.connect() as conn:
+        done = {r.class_id for r in conn.execute(select(attendance_sessions.c.class_id)
+                .where(attendance_sessions.c.session_date == today.isoformat())).fetchall()}
+    for o in out:
+        o["today_taken"] = o["id"] in done
+    return jsonify(ok=True, classes=out, today=today.isoformat())
+
+
+# ── Shared attendance API: admin / giám thị (operator) / giáo viên bộ môn (view only) ──────────────
+def _att_week_bounds(start):
+    today = _today_vn()
+    cur = _week_start(today)
+    ws = max(min(_week_start(_att_parse_date(start) or today), cur), cur - timedelta(weeks=52))      # no future weeks
+    return today, cur, ws
+
+
+def _att_class_for(conn, class_id, role):
+    cls = conn.execute(select(classes).where(classes.c.id == class_id)).fetchone()
+    if not cls or (role == "teacher" and cls.teacher_id != session.get("user_id")):
+        return None
+    return cls
+
+
+def _att_class_week_payload(conn, cls, start, role):
+    """The class's session of one week (the class's weekday of that Monday..Saturday): roster + statuses + who may edit it."""
+    today, cur, ws = _att_week_bounds(start)
+    d = ws + timedelta(days=cls.day_of_week - 2)
+    p = _att_session_payload(conn, cls, d)
+    cnt = {"P": 0, "L": 0, "E": 0, "A": 0}
+    if p["taken"]:
+        for x in p["students"]:
+            cnt[x["status"]] = cnt.get(x["status"], 0) + 1
+    p.update(ok=True, class_info={"id": cls.id, "label": _att_class_label(cls), "slot": _att_slot_text(cls), "location": cls.location or ""},
+             week_start=ws.isoformat(), week_end=(ws + timedelta(days=5)).isoformat(), is_current=ws == cur,
+             has_prev=ws > cur - timedelta(weeks=52), future=d > today, can_edit=_att_can_edit(role, d, today), edit_days=ATT_EDIT_DAYS,
+             role=role, counts=cnt, rate=_att_rate(cnt), marked_by_label=_att_actor_label(p["marked_by"]) if p["marked_by"] else None)
+    return p
+
+
+def _att_class_weeks_payload(conn, cls, role, n=12):
+    today, cur, _ = _att_week_bounds(None)
+    n = max(1, min(int(n or 12), 52))
+    first = cur - timedelta(weeks=n - 1)
+    dmin = (first + timedelta(days=cls.day_of_week - 2)).isoformat()
+    dmax = (cur + timedelta(days=cls.day_of_week - 2)).isoformat()
+    cnt = {}
+    for r in conn.execute(select(attendance.c.session_date, attendance.c.status, func.count().label("n"))
+                          .where(and_(attendance.c.class_id == cls.id, attendance.c.session_date >= dmin, attendance.c.session_date <= dmax))
+                          .group_by(attendance.c.session_date, attendance.c.status)).fetchall():
+        cnt.setdefault(r.session_date, {})[r.status] = r.n
+    taken = {r.session_date for r in conn.execute(select(attendance_sessions.c.session_date).where(and_(
+        attendance_sessions.c.class_id == cls.id, attendance_sessions.c.session_date >= dmin, attendance_sessions.c.session_date <= dmax))).fetchall()}
+    weeks = []
+    for k in range(n - 1, -1, -1):
+        ws = cur - timedelta(weeks=k)
+        d = ws + timedelta(days=cls.day_of_week - 2)
+        c = cnt.get(d.isoformat(), {})
+        row = {"week_start": ws.isoformat(), "week_end": (ws + timedelta(days=5)).isoformat(), "date": d.isoformat(), "current": k == 0, "future": d > today,
+               "taken": d.isoformat() in taken, "P": c.get("P", 0), "L": c.get("L", 0), "E": c.get("E", 0), "A": c.get("A", 0),
+               "editable": _att_can_edit(role, d, today)}
+        row["rate"] = _att_rate(row)
+        weeks.append(row)
+    return {"ok": True, "weeks": weeks, "class_info": {"id": cls.id, "label": _att_class_label(cls), "slot": _att_slot_text(cls)}}
+
+
+def _att_class_save(class_id, role):
+    today = _today_vn()
+    data = request.get_json(force=True, silent=True) or {}
+    d = _att_parse_date(data.get("date"))
+    with engine.begin() as conn:
+        cls = _att_class_for(conn, class_id, role)
+        if not cls:
+            return jsonify(ok=False, error="Không tìm thấy lớp."), 404
+        if d is None or d.weekday() + 2 != cls.day_of_week:
+            return jsonify(ok=False, error="Ngày điểm danh phải trùng thứ học của lớp."), 400
+        if d > today:
+            return jsonify(ok=False, error="Chưa đến ngày học, không điểm danh trước."), 400
+        if not _att_can_edit(role, d, today):
+            msg = (f"Đã quá {ATT_EDIT_DAYS} ngày, giám thị không sửa được. Liên hệ quản trị viên." if role == "op_mark"
+                   else "Bạn chỉ có quyền xem điểm danh. Việc điểm danh do giám thị thực hiện.")
+            return jsonify(ok=False, error=msg), 403
+        records = data.get("records")
+        if not isinstance(records, list) or not records:
+            return jsonify(ok=False, error="Chưa có dữ liệu điểm danh.")
+        actor = "admin" if role == "admin" else f"op:{session.get('operator_id')}"
+        saved, changed = _att_save(conn, cls, d, records, actor)
+        if changed and role == "admin":
+            _log_admin_action(conn, "attendance_edit", f"Sửa điểm danh {_att_class_label(cls)} ngày {d.isoformat()}: {changed} thay đổi", class_id=cls.id)
+    return jsonify(ok=True, saved=saved, changed=changed)
+
+
+def _att_dash_classes(args, role):
+    """Weekly overview of every class that has students: was the session marked, and the attendance numbers."""
+    today, cur, ws = _att_week_bounds(args.get("start"))
+    grade, subject, q = args.get("grade", type=int), (args.get("subject") or "").strip(), _fold((args.get("q") or "").strip())
+    with engine.connect() as conn:
+        cq = (select(classes, teachers.c.full_name.label("teacher_name")).select_from(classes.outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+              .order_by(classes.c.grade, classes.c.subject, classes.c.day_of_week, classes.c.start_session))
+        if grade: cq = cq.where(classes.c.grade == grade)
+        if subject: cq = cq.where(classes.c.subject == subject)
+        cls_rows = [c for c in conn.execute(cq).fetchall() if not q or q in _fold((c.teacher_name or "") + " " + (c.subject or "") + " " + (c.chuyen_de or ""))]
+        n_by = {r.class_id: r.n for r in conn.execute(select(enrollments.c.class_id, func.count().label("n")).where(_registered_clause()).group_by(enrollments.c.class_id)).fetchall()}
+        cls_rows = [c for c in cls_rows if n_by.get(c.id)]
+        we = ws + timedelta(days=6)
+        sess = {(r.class_id, r.session_date): r for r in conn.execute(select(attendance_sessions).where(and_(
+            attendance_sessions.c.session_date >= ws.isoformat(), attendance_sessions.c.session_date <= we.isoformat()))).fetchall()}
+        cnt = {}
+        for r in conn.execute(select(attendance.c.class_id, attendance.c.session_date, attendance.c.status, func.count().label("n"))
+                              .where(and_(attendance.c.session_date >= ws.isoformat(), attendance.c.session_date <= we.isoformat()))
+                              .group_by(attendance.c.class_id, attendance.c.session_date, attendance.c.status)).fetchall():
+            cnt.setdefault((r.class_id, r.session_date), {})[r.status] = r.n
+        subjects_all = sorted({x.subject for x in conn.execute(select(classes.c.subject).distinct()).fetchall() if x.subject}, key=_fold)
+    rows, tot = [], {"P": 0, "L": 0, "E": 0, "A": 0}
+    due = marked = 0
+    for c in cls_rows:
+        d = ws + timedelta(days=c.day_of_week - 2)
+        ds = d.isoformat()
+        sr = sess.get((c.id, ds))
+        k = cnt.get((c.id, ds), {})
+        row = {"class_id": c.id, "label": _att_class_label(c), "slot": _att_slot_text(c), "teacher": _name_fmt(c.teacher_name) if c.teacher_name else "—",
+               "location": c.location or "", "grade": c.grade, "students": n_by.get(c.id, 0), "date": ds, "future": d > today, "taken": sr is not None,
+               "P": k.get("P", 0), "L": k.get("L", 0), "E": k.get("E", 0), "A": k.get("A", 0), "editable": _att_can_edit(role, d, today),
+               "marked_by": _att_actor_label(sr.marked_by) if sr else None, "updated_at": (sr.updated_at or "")[:16] if sr else ""}
+        row["rate"] = _att_rate(row)
+        if d <= today:
+            due += 1
+            if sr is not None:
+                marked += 1
+        for st in tot: tot[st] += row[st]
+        rows.append(row)
+    rows.sort(key=lambda r: (r["future"], r["taken"], r["grade"], r["label"]))      # due & not marked first
+    stats = {"classes": len(rows), "due": due, "marked": marked, "not_marked": due - marked, "future": len(rows) - due,
+             "coverage": round(100 * marked / due) if due else None, "rate": _att_rate(tot), **tot,
+             "students_present": tot["P"] + tot["L"], "absent": tot["E"] + tot["A"]}
+    return {"ok": True, "week_start": ws.isoformat(), "week_end": (ws + timedelta(days=5)).isoformat(), "is_current": ws == cur,
+            "has_prev": ws > cur - timedelta(weeks=52), "stats": stats, "rows": rows, "subjects": subjects_all, "role": role}
+
+
+def _att_dash_students(args):
+    """Weekly overview of students: school-wide numbers, who was absent / late, per homeroom class, and a short trend."""
+    today, cur, ws = _att_week_bounds(args.get("start"))
+    grade, class_name = args.get("grade", type=int), (args.get("class_name") or "").strip()
+    trend_n = 8
+    first, we = cur - timedelta(weeks=trend_n - 1), ws + timedelta(days=6)
+    with engine.connect() as conn:
+        sq = select(students.c.id, students.c.full_name, students.c.class_name, students.c.grade).order_by(students.c.grade, students.c.class_name, students.c.full_name)
+        if grade: sq = sq.where(students.c.grade == grade)
+        if class_name: sq = sq.where(students.c.class_name == class_name)
+        studs = conn.execute(sq).fetchall()
+        ids = {x.id for x in studs}
+        sched = [r for r in conn.execute(select(enrollments.c.student_id, classes.c.id.label("cid"), classes.c.subject, classes.c.chuyen_de, classes.c.grade,
+                                                classes.c.day_of_week, classes.c.session_type, classes.c.start_session, classes.c.duration)
+                                         .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id)).where(_registered_clause())).fetchall()
+                 if r.student_id in ids]
+        cids = list({r.cid for r in sched}) or [0]
+        att = {(r.class_id, r.student_id, r.session_date): r.status for r in conn.execute(
+            select(attendance.c.class_id, attendance.c.student_id, attendance.c.session_date, attendance.c.status)
+            .where(and_(attendance.c.class_id.in_(cids), attendance.c.session_date >= first.isoformat(), attendance.c.session_date <= we.isoformat()))).fetchall()
+            if r.student_id in ids}
+        taken = {(r.class_id, r.session_date) for r in conn.execute(select(attendance_sessions.c.class_id, attendance_sessions.c.session_date)
+                 .where(and_(attendance_sessions.c.class_id.in_(cids), attendance_sessions.c.session_date >= first.isoformat(),
+                             attendance_sessions.c.session_date <= we.isoformat()))).fetchall()}
+        classes_all = sorted({x.class_name for x in conn.execute(select(students.c.class_name).distinct()).fetchall() if x.class_name})
+
+    def state(cid, sid, d):
+        ds = d.isoformat()
+        if d > today: return "future"
+        if (cid, sid, ds) in att: return att[(cid, sid, ds)]
+        return "none" if (cid, ds) in taken else "pending"
+
+    per = {x.id: {"student_id": x.id, "full_name": _name_fmt(x.full_name), "class_name": x.class_name or "", "grade": x.grade, "P": 0, "L": 0, "E": 0, "A": 0, "pending": 0} for x in studs}
+    by_class, tot = {}, {"P": 0, "L": 0, "E": 0, "A": 0, "pending": 0}
+    for r in sched:
+        st = state(r.cid, r.student_id, ws + timedelta(days=r.day_of_week - 2))
+        if st in tot:
+            per[r.student_id][st] += 1
+            bc = by_class.setdefault(per[r.student_id]["class_name"], {"class_name": per[r.student_id]["class_name"], "students": set(), "P": 0, "L": 0, "E": 0, "A": 0, "pending": 0})
+            bc[st] += 1; bc["students"].add(r.student_id); tot[st] += 1
+    trend = []
+    for k in range(trend_n - 1, -1, -1):
+        w0 = cur - timedelta(weeks=k)
+        c = {"P": 0, "L": 0, "E": 0, "A": 0, "pending": 0}
+        for r in sched:
+            st = state(r.cid, r.student_id, w0 + timedelta(days=r.day_of_week - 2))
+            if st in c: c[st] += 1
+        trend.append({"week_start": w0.isoformat(), "week_end": (w0 + timedelta(days=5)).isoformat(), "rate": _att_rate(c), "absent": c["E"] + c["A"], "late": c["L"], "current": k == 0})
+    attention = []
+    for v in per.values():
+        v["rate"] = _att_rate(v)
+        if v["E"] + v["A"] or v["L"]:
+            attention.append(v)
+    attention.sort(key=lambda v: (-(v["E"] + v["A"]), -v["L"], v["class_name"], _fold(v["full_name"])))
+    bc_out = []
+    for v in by_class.values():
+        v["n"] = len(v.pop("students")); v["rate"] = _att_rate(v); bc_out.append(v)
+    bc_out.sort(key=lambda v: (v["rate"] if v["rate"] is not None else 101, v["class_name"]))
+    stats = {"students": len(studs), "with_registration": sum(1 for v in per.values() if v["P"] + v["L"] + v["E"] + v["A"] + v["pending"] > 0),
+             "students_absent": sum(1 for v in per.values() if v["E"] + v["A"] > 0), "students_late": sum(1 for v in per.values() if v["L"] > 0),
+             "rate": _att_rate(tot), **tot}
+    return {"ok": True, "week_start": ws.isoformat(), "week_end": (ws + timedelta(days=5)).isoformat(), "is_current": ws == cur, "has_prev": ws > cur - timedelta(weeks=52),
+            "stats": stats, "attention": attention[:80], "attention_total": len(attention), "by_class": bc_out, "trend": trend, "classes": classes_all}
+
+
+def _att_admin_summary(args):
+    """Admin-only aggregated dashboard over a period (default: last 8 weeks): coverage of the sessions that were due, attendance
+    rates, a weekly trend and breakdowns by khối / môn / lớp chủ nhiệm / lớp học, plus who needs attention."""
+    today = _today_vn()
+    cur = _week_start(today)
+    d_to = min(_att_parse_date(args.get("to")) or today, today)
+    d_from = _att_parse_date(args.get("from")) or (cur - timedelta(weeks=7))
+    d_from = max(min(d_from, d_to), cur - timedelta(weeks=104))
+    grade, subject = args.get("grade", type=int), (args.get("subject") or "").strip()
+    f_iso, t_iso = d_from.isoformat(), d_to.isoformat()
+    with engine.connect() as conn:
+        cq = (select(classes.c.id, classes.c.grade, classes.c.subject, classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type,
+                     classes.c.start_session, classes.c.duration, teachers.c.full_name.label("teacher_name"))
+              .select_from(classes.outerjoin(teachers, teachers.c.id == classes.c.teacher_id)))
+        if grade: cq = cq.where(classes.c.grade == grade)
+        if subject: cq = cq.where(classes.c.subject == subject)
+        n_by = {r.class_id: r.n for r in conn.execute(select(enrollments.c.class_id, func.count().label("n")).where(_registered_clause()).group_by(enrollments.c.class_id)).fetchall()}
+        cls_rows = [c for c in conn.execute(cq).fetchall() if n_by.get(c.id)]
+        cids = [c.id for c in cls_rows] or [0]
+        taken = {}
+        for r in conn.execute(select(attendance_sessions.c.class_id, attendance_sessions.c.session_date, attendance_sessions.c.marked_by)
+                              .where(and_(attendance_sessions.c.class_id.in_(cids), attendance_sessions.c.session_date >= f_iso,
+                                          attendance_sessions.c.session_date <= t_iso))).fetchall():
+            taken[(r.class_id, r.session_date)] = r.marked_by
+        cnt = {}
+        for r in conn.execute(select(attendance.c.class_id, attendance.c.session_date, attendance.c.status, func.count().label("n"))
+                              .where(and_(attendance.c.class_id.in_(cids), attendance.c.session_date >= f_iso, attendance.c.session_date <= t_iso))
+                              .group_by(attendance.c.class_id, attendance.c.session_date, attendance.c.status)).fetchall():
+            cnt.setdefault((r.class_id, r.session_date), {})[r.status] = r.n
+        stu_rows = conn.execute(select(attendance.c.student_id, attendance.c.status, students.c.full_name, students.c.class_name, func.count().label("n"))
+                                .select_from(attendance.join(students, students.c.id == attendance.c.student_id))
+                                .where(and_(attendance.c.class_id.in_(cids), attendance.c.session_date >= f_iso, attendance.c.session_date <= t_iso))
+                                .group_by(attendance.c.student_id, attendance.c.status, students.c.full_name, students.c.class_name)).fetchall()
+        subjects_all = sorted({x.subject for x in conn.execute(select(classes.c.subject).distinct()).fetchall() if x.subject}, key=_fold)
+
+    def new(): return {"P": 0, "L": 0, "E": 0, "A": 0, "due": 0, "marked": 0}
+    tot, by_grade, by_subj, by_week, by_marker, per_class = new(), {}, {}, {}, {}, {}
+    for c in cls_rows:
+        pc = per_class.setdefault(c.id, {"class_id": c.id, "label": _att_class_label(c), "slot": _att_slot_text(c), "teacher": _name_fmt(c.teacher_name) if c.teacher_name else "—", **new()})
+        # every weekly date of the class inside the period that has already arrived
+        d = d_from + timedelta(days=(c.day_of_week - 2 - d_from.weekday()) % 7)
+        while d <= d_to:
+            ds = d.isoformat()
+            ws = _week_start(d).isoformat()
+            bw = by_week.setdefault(ws, new())
+            targets = [tot, by_grade.setdefault(c.grade, new()), by_subj.setdefault(c.subject or "—", new()), bw, pc]
+            for x in targets: x["due"] += 1
+            if (c.id, ds) in taken:
+                for x in targets: x["marked"] += 1
+                mk = by_marker.setdefault(_att_actor_label(taken[(c.id, ds)]) if taken[(c.id, ds)] else "—", 0); by_marker[_att_actor_label(taken[(c.id, ds)]) if taken[(c.id, ds)] else "—"] = mk + 1
+                for st, n in cnt.get((c.id, ds), {}).items():
+                    for x in targets: x[st] += n
+            d += timedelta(days=7)
+    for x in [tot, *by_grade.values(), *by_subj.values(), *by_week.values(), *per_class.values()]:
+        x["rate"] = _att_rate(x); x["coverage"] = round(100 * x["marked"] / x["due"]) if x["due"] else None
+    per_stu, by_home = {}, {}
+    for r in stu_rows:
+        ps = per_stu.setdefault(r.student_id, {"student_id": r.student_id, "full_name": _name_fmt(r.full_name), "class_name": r.class_name or "", "P": 0, "L": 0, "E": 0, "A": 0})
+        ps[r.status] += r.n
+        bh = by_home.setdefault(r.class_name or "—", {"class_name": r.class_name or "—", "students": set(), "P": 0, "L": 0, "E": 0, "A": 0})
+        bh[r.status] += r.n; bh["students"].add(r.student_id)
+    bands = {"hi": 0, "mid": 0, "lo": 0}
+    for v in per_stu.values():
+        v["absent"] = v["E"] + v["A"]; v["rate"] = _att_rate(v)
+        if v["rate"] is not None:
+            bands["hi" if v["rate"] >= 90 else "mid" if v["rate"] >= 75 else "lo"] += 1
+    attention = sorted((v for v in per_stu.values() if v["absent"] or v["L"]), key=lambda v: (-v["absent"], -v["L"], _fold(v["full_name"])))
+    home_out = []
+    for v in by_home.values():
+        v["n"] = len(v.pop("students")); v["rate"] = _att_rate(v); home_out.append(v)
+    home_out.sort(key=lambda v: (v["rate"] if v["rate"] is not None else 101, v["class_name"]))
+    weeks = []
+    w = _week_start(d_from)
+    while w <= cur:
+        b = by_week.get(w.isoformat()) or {**new(), "rate": None, "coverage": None}
+        weeks.append({"week_start": w.isoformat(), "week_end": (w + timedelta(days=5)).isoformat(), "rate": b["rate"], "coverage": b["coverage"],
+                      "absent": b["E"] + b["A"], "late": b["L"], "due": b["due"], "marked": b["marked"]})
+        w += timedelta(weeks=1)
+    needs = sorted((v for v in per_class.values() if v["due"] - v["marked"] > 0), key=lambda v: (-(v["due"] - v["marked"]), v["label"]))
+    low = sorted((v for v in per_class.values() if v["rate"] is not None and v["rate"] < 90), key=lambda v: (v["rate"], v["label"]))
+    stats = {**{k: tot[k] for k in ("P", "L", "E", "A", "due", "marked", "rate", "coverage")}, "not_marked": tot["due"] - tot["marked"], "classes": len(per_class),
+             "students_marked": len(per_stu), "students_absent": sum(1 for v in per_stu.values() if v["absent"]),
+             "students_3plus": sum(1 for v in per_stu.values() if v["absent"] >= 3), "absent": tot["E"] + tot["A"]}
+    return {"ok": True, "from": f_iso, "to": t_iso, "stats": stats, "weeks": weeks, "bands": bands,
+            "by_grade": [{"grade": g, **v} for g, v in sorted(by_grade.items())],
+            "by_subject": sorted(({"subject": k, **v} for k, v in by_subj.items()), key=lambda v: (v["rate"] if v["rate"] is not None else 101, v["subject"])),
+            "by_home": home_out[:30], "classes_not_marked": needs[:15], "classes_low": low[:15],
+            "attention": attention[:20], "attention_total": len(attention),
+            "markers": sorted(({"who": k, "sessions": v} for k, v in by_marker.items()), key=lambda v: -v["sessions"]), "subjects": subjects_all}
+
+
+# ── handlers (one definition, registered below for /admin, /op and /api/teacher) ──
+def _att_deny(msg="Không có quyền."):
+    return jsonify(ok=False, error=msg), 403
+
+
+def h_att_class_week(class_id):
+    role = _att_role()
+    if role is None: return _att_deny()
+    with engine.connect() as conn:
+        cls = _att_class_for(conn, class_id, role)
+        if not cls: return jsonify(ok=False, error="Không tìm thấy lớp."), 404
+        return jsonify(_att_class_week_payload(conn, cls, request.args.get("start"), role))
+
+
+def h_att_class_weeks(class_id):
+    role = _att_role()
+    if role is None: return _att_deny()
+    with engine.connect() as conn:
+        cls = _att_class_for(conn, class_id, role)
+        if not cls: return jsonify(ok=False, error="Không tìm thấy lớp."), 404
+        return jsonify(_att_class_weeks_payload(conn, cls, role, request.args.get("n", 12, type=int)))
+
+
+def h_att_class_save(class_id):
+    role = _att_role()
+    if role not in ("admin", "op_mark"):
+        return _att_deny("Bạn chỉ có quyền xem điểm danh. Việc điểm danh do giám thị thực hiện.")
+    return _att_class_save(class_id, role)
+
+
+def h_att_dash_classes():
+    role = _att_role()
+    if role not in ("admin", "op_view", "op_mark"): return _att_deny()
+    return jsonify(_att_dash_classes(request.args, role))
+
+
+def h_att_dash_students():
+    role = _att_role()
+    if role not in ("admin", "op_view", "op_mark"): return _att_deny()
+    return jsonify(_att_dash_students(request.args))
+
+
+def h_att_student_week(student_id):
+    if _att_role() not in ("admin", "op_view", "op_mark"): return _att_deny()
+    return jsonify(_att_week_payload(student_id, request.args.get("start")))
+
+
+def h_att_student_weeks(student_id):
+    if _att_role() not in ("admin", "op_view", "op_mark"): return _att_deny()
+    return jsonify(_att_weeks_payload(student_id, request.args.get("n", 12, type=int)))
+
+
+def _att_register(prefix, deco, routes):
+    for rule, view, methods in routes:
+        app.add_url_rule(prefix + rule, endpoint="att_" + prefix.strip("/").replace("/", "_") + "_" + view.__name__, view_func=deco(view), methods=methods)
+
+
+_ATT_ALL = [("/class/<int:class_id>/week", h_att_class_week, ["GET"]), ("/class/<int:class_id>/weeks", h_att_class_weeks, ["GET"]),
+            ("/class/<int:class_id>/save", h_att_class_save, ["POST"]),
+            ("/dashboard/classes", h_att_dash_classes, ["GET"]), ("/dashboard/students", h_att_dash_students, ["GET"]),
+            ("/student/<int:student_id>/week", h_att_student_week, ["GET"]), ("/student/<int:student_id>/weeks", h_att_student_weeks, ["GET"])]
+_att_register("/admin/attendance", admin_required, _ATT_ALL)
+_att_register("/op/attendance", operator_required, _ATT_ALL)
+# subject teachers: their own classes only, view only (the save route answers 403)
+_att_register("/api/teacher/attendance", teacher_required, _ATT_ALL[:3])
+
+
+def _att_class_summary(conn, cls):
+    sessions_n = conn.execute(select(func.count()).where(attendance_sessions.c.class_id == cls.id)).scalar() or 0
+    cnt = {}
+    for r in conn.execute(select(attendance.c.student_id, attendance.c.status, func.count().label("n"))
+                          .where(attendance.c.class_id == cls.id).group_by(attendance.c.student_id, attendance.c.status)).fetchall():
+        cnt.setdefault(r.student_id, {}).update({r.status: r.n})
+    roster = {r.id: r for r in _att_roster(conn, cls.id)}
+    for sid in cnt:
+        if sid not in roster:
+            r = conn.execute(select(students.c.id, students.c.full_name, students.c.class_name, students.c.cccd).where(students.c.id == sid)).fetchone()
+            if r: roster[sid] = r
+    rows = []
+    for sid, r in roster.items():
+        c = cnt.get(sid, {})
+        rows.append({"student_id": sid, "full_name": _name_fmt(r.full_name), "class_name": r.class_name or "",
+                     "P": c.get("P", 0), "L": c.get("L", 0), "E": c.get("E", 0), "A": c.get("A", 0),
+                     "absent": c.get("E", 0) + c.get("A", 0)})
+    rows.sort(key=lambda x: (-x["absent"], x["class_name"], _fold(x["full_name"])))
+    return {"sessions": sessions_n, "students": rows, "class_info": {"id": cls.id, "label": _att_class_label(cls), "slot": _att_slot_text(cls)}}
+
+
+# ── GVCN: attendance of the students of the homeroom class ─────────────────
+def _att_student_report(conn, student_id, limit=300):
+    """Per-class totals + the individual (non-present) records of one student."""
+    rows = conn.execute(
+        select(attendance.c.class_id, attendance.c.session_date, attendance.c.status, attendance.c.note,
+               classes.c.subject, classes.c.chuyen_de, classes.c.grade, classes.c.day_of_week, classes.c.session_type,
+               classes.c.start_session, classes.c.duration, teachers.c.full_name.label("teacher_name"))
+        .select_from(attendance.join(classes, classes.c.id == attendance.c.class_id).outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+        .where(attendance.c.student_id == student_id).order_by(attendance.c.session_date.desc()).limit(limit * 4)).fetchall()
+    per, recs = {}, []
+    for r in rows:
+        c = per.setdefault(r.class_id, {"class_id": r.class_id, "label": _att_class_label(r), "slot": _att_slot_text(r),
+                                        "teacher": _name_fmt(r.teacher_name) if r.teacher_name else "—", "P": 0, "L": 0, "E": 0, "A": 0})
+        c[r.status] = c.get(r.status, 0) + 1
+        if r.status != "P" and len(recs) < limit:
+            recs.append({"date": r.session_date, "class_label": _att_class_label(r), "status": r.status,
+                         "status_label": ATT_STATUS.get(r.status, r.status), "note": r.note or ""})
+    classes_out = []
+    for c in per.values():
+        c["total"] = c["P"] + c["L"] + c["E"] + c["A"]
+        c["absent"] = c["E"] + c["A"]
+        classes_out.append(c)
+    classes_out.sort(key=lambda x: x["label"])
+    return {"classes": classes_out, "records": recs,
+            "totals": {k: sum(c[k] for c in classes_out) for k in ("P", "L", "E", "A")}}
+
+
+@app.route("/api/teacher/gvcn/student/<int:student_id>/attendance")
+@teacher_required
+def api_gvcn_student_attendance(student_id):
+    with engine.connect() as conn:
+        t = conn.execute(select(teachers).where(teachers.c.id == session["user_id"])).fetchone()
+        hroom = conn.execute(select(homeroom_classes).where(homeroom_classes.c.gvcn_name == t.full_name)).fetchone() if t else None
+        st = conn.execute(select(students).where(students.c.id == student_id)).fetchone()
+        if not hroom or not st or st.class_name != hroom.class_name:
+            return jsonify(ok=False, error="Chỉ xem được học sinh lớp chủ nhiệm."), 403
+        rep = _att_student_report(conn, student_id)
+    return jsonify(ok=True, student={"full_name": _name_fmt(st.full_name), "class_name": st.class_name}, **rep)
+
+
+# ── Học sinh: xem điểm danh của mình ───────────────────────────────────────
+@app.route("/student/attendance")
+@student_required
+def student_attendance():
+    with engine.connect() as conn:
+        rep = _att_student_report(conn, session["user_id"])
+    return jsonify(ok=True, **rep)
+
+
+# ── Học sinh: "Chuyên cần" theo tuần ────────────────────────────────────────
+def _week_start(d):
+    return d - timedelta(days=d.weekday())            # Monday
+
+
+def _att_student_sched(conn, student_id):
+    """The student's registered classes (unconfirmed proposals are not registrations)."""
+    return conn.execute(
+        select(classes.c.id, classes.c.subject, classes.c.chuyen_de, classes.c.grade, classes.c.day_of_week, classes.c.session_type,
+               classes.c.start_session, classes.c.duration, classes.c.location, enrollments.c.attend_periods,
+               teachers.c.full_name.label("teacher_name"))
+        .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id).outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+        .where(and_(enrollments.c.student_id == student_id, _registered_clause()))
+        .order_by(classes.c.day_of_week, classes.c.session_type, classes.c.start_session)).fetchall()
+
+
+def _att_week_lookup(conn, student_id, class_ids, d_from, d_to):
+    """rows[(class_id, date)] = (status, note); taken = {(class_id, date)} of sessions that were marked."""
+    rows, taken = {}, set()
+    if not class_ids:
+        return rows, taken
+    for r in conn.execute(select(attendance.c.class_id, attendance.c.session_date, attendance.c.status, attendance.c.note)
+                          .where(and_(attendance.c.student_id == student_id, attendance.c.class_id.in_(class_ids),
+                                      attendance.c.session_date >= d_from.isoformat(), attendance.c.session_date <= d_to.isoformat()))).fetchall():
+        rows[(r.class_id, r.session_date)] = (r.status, r.note or "")
+    for r in conn.execute(select(attendance_sessions.c.class_id, attendance_sessions.c.session_date)
+                          .where(and_(attendance_sessions.c.class_id.in_(class_ids), attendance_sessions.c.session_date >= d_from.isoformat(),
+                                      attendance_sessions.c.session_date <= d_to.isoformat()))).fetchall():
+        taken.add((r.class_id, r.session_date))
+    return rows, taken
+
+
+def _att_cell_state(rows, taken, class_id, d, today):
+    """future | pending (not marked yet) | none (session marked but the student was not on the roster) | P/L/E/A"""
+    ds = d.isoformat()
+    if d > today:
+        return "future", ""
+    if (class_id, ds) in rows:
+        return rows[(class_id, ds)]
+    return ("none", "") if (class_id, ds) in taken else ("pending", "")
+
+
+def _att_rate(c):
+    """Attendance rate = (present + late) / marked sessions; None when nothing was marked."""
+    den = c["P"] + c["L"] + c["E"] + c["A"]
+    return round(100 * (c["P"] + c["L"]) / den) if den else None
+
+
+def _att_week_payload(student_id, start):
+    """One week (Monday..Saturday) of a student's timetable with the attendance status of every class in it."""
+    today = _today_vn()
+    cur_ws = _week_start(today)
+    ws = max(min(_week_start(_att_parse_date(start) or today), cur_ws), cur_ws - timedelta(weeks=52))     # no future weeks
+    we = ws + timedelta(days=6)
+    with engine.connect() as conn:
+        sched = _att_student_sched(conn, student_id)
+        rows, taken = _att_week_lookup(conn, student_id, [c.id for c in sched], ws, we)
+    cells, cnt = [], {"P": 0, "L": 0, "E": 0, "A": 0, "pending": 0}
+    for c in sched:
+        d = ws + timedelta(days=c.day_of_week - 2)
+        st, note = _att_cell_state(rows, taken, c.id, d, today)
+        if st in cnt:
+            cnt[st] += 1
+        eff = sorted(_periods(c.start_session, c.duration, c.attend_periods))
+        cells.append({"class_id": c.id, "subject": c.subject or "—", "chuyen_de": c.chuyen_de or "", "teacher": _name_fmt(c.teacher_name) if c.teacher_name else "—",
+                      "location": c.location or "", "day": c.day_of_week, "session": c.session_type, "periods": eff,
+                      "date": d.isoformat(), "status": st, "status_label": ATT_STATUS.get(st, ""), "note": note})
+    cnt["rate"] = _att_rate(cnt)
+    return dict(ok=True, week_start=ws.isoformat(), week_end=(ws + timedelta(days=5)).isoformat(), is_current=ws == cur_ws, has_prev=ws > cur_ws - timedelta(weeks=52),
+                days=[{"dow": i + 2, "date": (ws + timedelta(days=i)).isoformat(), "today": (ws + timedelta(days=i)) == today} for i in range(6)],
+                cells=cells, summary=cnt, today=today.isoformat())
+
+
+def _att_weeks_payload(student_id, n=12):
+    """Weekly roll-up of the last N weeks: counts per status and the attendance rate."""
+    today = _today_vn()
+    n = max(1, min(int(n or 12), 52))
+    cur_ws = _week_start(today)
+    with engine.connect() as conn:
+        sched = _att_student_sched(conn, student_id)
+        rows, taken = _att_week_lookup(conn, student_id, [c.id for c in sched], cur_ws - timedelta(weeks=n - 1), cur_ws + timedelta(days=6))
+    weeks = []
+    for k in range(n - 1, -1, -1):
+        ws = cur_ws - timedelta(weeks=k)
+        cnt = {"P": 0, "L": 0, "E": 0, "A": 0, "pending": 0}
+        for c in sched:
+            st, _ = _att_cell_state(rows, taken, c.id, ws + timedelta(days=c.day_of_week - 2), today)
+            if st in cnt:
+                cnt[st] += 1
+        weeks.append({"week_start": ws.isoformat(), "week_end": (ws + timedelta(days=5)).isoformat(), "current": k == 0,
+                      "P": cnt["P"], "L": cnt["L"], "E": cnt["E"], "A": cnt["A"], "pending": cnt["pending"], "rate": _att_rate(cnt)})
+    return dict(ok=True, weeks=weeks)
+
+
+@app.route("/student/attendance/week")
+@student_required
+def student_attendance_week():
+    return jsonify(_att_week_payload(session["user_id"], request.args.get("start")))
+
+
+@app.route("/student/attendance/weeks")
+@student_required
+def student_attendance_weeks():
+    return jsonify(_att_weeks_payload(session["user_id"], request.args.get("n", 12, type=int)))
+
+
+def _gvcn_homeroom(conn):
+    """(teacher, homeroom class row) of the logged-in GVCN, or (None, None)."""
+    t = conn.execute(select(teachers).where(teachers.c.id == session["user_id"])).fetchone()
+    h = conn.execute(select(homeroom_classes).where(homeroom_classes.c.gvcn_name == t.full_name)).fetchone() if t else None
+    return t, h
+
+
+def _gvcn_can_view_student(student_id):
+    with engine.connect() as conn:
+        _, h = _gvcn_homeroom(conn)
+        st = conn.execute(select(students.c.class_name).where(students.c.id == student_id)).fetchone()
+        return bool(h and st and st.class_name == h.class_name)
+
+
+@app.route("/api/teacher/gvcn/student/<int:student_id>/attendance/week")
+@teacher_required
+def api_gvcn_student_attendance_week(student_id):
+    if not _gvcn_can_view_student(student_id):
+        return jsonify(ok=False, error="Chỉ xem được học sinh lớp chủ nhiệm."), 403
+    return jsonify(_att_week_payload(student_id, request.args.get("start")))
+
+
+@app.route("/api/teacher/gvcn/student/<int:student_id>/attendance/weeks")
+@teacher_required
+def api_gvcn_student_attendance_weeks(student_id):
+    if not _gvcn_can_view_student(student_id):
+        return jsonify(ok=False, error="Chỉ xem được học sinh lớp chủ nhiệm."), 403
+    return jsonify(_att_weeks_payload(student_id, request.args.get("n", 12, type=int)))
+
+
+@app.route("/api/teacher/gvcn/attendance/dashboard")
+@teacher_required
+def api_gvcn_attendance_dashboard():
+    """Weekly dashboard of the homeroom class: class-wide numbers, who was absent / late (with subject), per-student and
+    per-class (môn) participation, and a short trend of the last weeks. Each student follows their own registered classes."""
+    today = _today_vn()
+    cur_ws = _week_start(today)
+    ws = max(min(_week_start(_att_parse_date(request.args.get("start")) or today), cur_ws), cur_ws - timedelta(weeks=52))
+    we = ws + timedelta(days=6)
+    trend_n = 8
+    first = cur_ws - timedelta(weeks=trend_n - 1)
+    with engine.connect() as conn:
+        _, h = _gvcn_homeroom(conn)
+        if not h:
+            return jsonify(ok=False, error="Không phải GVCN."), 403
+        studs = conn.execute(select(students.c.id, students.c.full_name).where(students.c.class_name == h.class_name)
+                             .order_by(students.c.full_name)).fetchall()
+        ids = [x.id for x in studs] or [0]
+        sched = conn.execute(
+            select(enrollments.c.student_id, classes.c.id.label("cid"), classes.c.subject, classes.c.chuyen_de, classes.c.grade, classes.c.day_of_week,
+                   classes.c.session_type, classes.c.start_session, classes.c.duration, teachers.c.full_name.label("teacher_name"))
+            .select_from(enrollments.join(classes, classes.c.id == enrollments.c.class_id).outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+            .where(and_(enrollments.c.student_id.in_(ids), _registered_clause()))).fetchall()
+        cids = list({r.cid for r in sched}) or [0]
+        att = {(r.class_id, r.student_id, r.session_date): (r.status, r.note or "") for r in conn.execute(
+            select(attendance.c.class_id, attendance.c.student_id, attendance.c.session_date, attendance.c.status, attendance.c.note)
+            .where(and_(attendance.c.student_id.in_(ids), attendance.c.class_id.in_(cids),
+                        attendance.c.session_date >= first.isoformat(), attendance.c.session_date <= we.isoformat()))).fetchall()}
+        taken = {(r.class_id, r.session_date) for r in conn.execute(
+            select(attendance_sessions.c.class_id, attendance_sessions.c.session_date)
+            .where(and_(attendance_sessions.c.class_id.in_(cids), attendance_sessions.c.session_date >= first.isoformat(),
+                        attendance_sessions.c.session_date <= we.isoformat()))).fetchall()}
+
+    def state(cid, sid, d):
+        ds = d.isoformat()
+        if d > today: return "future", ""
+        if (cid, sid, ds) in att: return att[(cid, sid, ds)]
+        return ("none", "") if (cid, ds) in taken else ("pending", "")
+
+    name = {x.id: _name_fmt(x.full_name) for x in studs}
+    tot = {"P": 0, "L": 0, "E": 0, "A": 0, "pending": 0}
+    per_stu = {x.id: {"student_id": x.id, "full_name": name[x.id], "P": 0, "L": 0, "E": 0, "A": 0, "pending": 0, "classes": 0} for x in studs}
+    per_cls, detail = {}, []
+    for r in sched:
+        d = ws + timedelta(days=r.day_of_week - 2)
+        st, note = state(r.cid, r.student_id, d)
+        ps = per_stu[r.student_id]; ps["classes"] += 1
+        pc = per_cls.setdefault(r.cid, {"class_id": r.cid, "label": _att_class_label(r), "slot": _att_slot_text(r), "teacher": _name_fmt(r.teacher_name) if r.teacher_name else "—",
+                                        "students": 0, "P": 0, "L": 0, "E": 0, "A": 0, "pending": 0})
+        pc["students"] += 1
+        if st in tot:
+            tot[st] += 1; ps[st] += 1; pc[st] += 1
+        if st in ("L", "E", "A"):
+            detail.append({"date": d.isoformat(), "student_id": r.student_id, "full_name": name[r.student_id], "class_label": _att_class_label(r),
+                           "slot": _att_slot_text(r), "status": st, "status_label": ATT_STATUS[st], "note": note})
+    for x in list(per_stu.values()) + list(per_cls.values()):
+        x["rate"] = _att_rate(x)
+    # trend: class-wide attendance rate of the last weeks
+    trend = []
+    for k in range(trend_n - 1, -1, -1):
+        w0 = cur_ws - timedelta(weeks=k)
+        c = {"P": 0, "L": 0, "E": 0, "A": 0, "pending": 0}
+        for r in sched:
+            st, _ = state(r.cid, r.student_id, w0 + timedelta(days=r.day_of_week - 2))
+            if st in c: c[st] += 1
+        trend.append({"week_start": w0.isoformat(), "week_end": (w0 + timedelta(days=5)).isoformat(), "rate": _att_rate(c), "absent": c["E"] + c["A"], "late": c["L"], "current": k == 0})
+    marked = tot["P"] + tot["L"] + tot["E"] + tot["A"]
+    due = marked + tot["pending"]
+    stats = {"students": len(studs), "students_with_absence": sum(1 for x in per_stu.values() if x["E"] + x["A"] > 0),
+             "students_late": sum(1 for x in per_stu.values() if x["L"] > 0), "scheduled": due, "marked": marked,
+             "coverage": round(100 * marked / due) if due else None, "rate": _att_rate(tot), **tot,
+             "classes": len(per_cls)}
+    detail.sort(key=lambda x: (x["date"], _fold(x["full_name"])))
+    return jsonify(ok=True, class_name=h.class_name, week_start=ws.isoformat(), week_end=(ws + timedelta(days=5)).isoformat(), is_current=ws == cur_ws,
+                   has_prev=ws > cur_ws - timedelta(weeks=52), stats=stats, detail=detail,
+                   students=sorted(per_stu.values(), key=lambda x: (-(x["E"] + x["A"]), -x["L"], _fold(x["full_name"]))),
+                   classes=sorted(per_cls.values(), key=lambda x: x["label"]), trend=trend)
+
+
+# ── Quản trị viên (và quản trị lớp học – chỉ xem) ──────────────────────────
+def _att_admin_filters(args):
+    grade = args.get("grade", type=int)
+    subject = (args.get("subject") or "").strip()
+    teacher_q = _fold((args.get("teacher") or "").strip())
+    class_id = args.get("class_id", type=int)
+    d_to = _att_parse_date(args.get("to")) or _today_vn()
+    d_from = _att_parse_date(args.get("from")) or (d_to - timedelta(days=30))
+    return grade, subject, teacher_q, class_id, d_from, d_to
+
+
+def _att_admin_sessions(args, limit=600):
+    grade, subject, teacher_q, class_id, d_from, d_to = _att_admin_filters(args)
+    with engine.connect() as conn:
+        q = (select(attendance_sessions.c.class_id, attendance_sessions.c.session_date, attendance_sessions.c.marked_by,
+                    attendance_sessions.c.marked_at, attendance_sessions.c.updated_at,
+                    classes.c.grade, classes.c.subject, classes.c.chuyen_de, classes.c.day_of_week, classes.c.session_type,
+                    classes.c.start_session, classes.c.duration, classes.c.location, teachers.c.full_name.label("teacher_name"))
+             .select_from(attendance_sessions.join(classes, classes.c.id == attendance_sessions.c.class_id)
+                          .outerjoin(teachers, teachers.c.id == classes.c.teacher_id))
+             .where(and_(attendance_sessions.c.session_date >= d_from.isoformat(), attendance_sessions.c.session_date <= d_to.isoformat()))
+             .order_by(attendance_sessions.c.session_date.desc(), classes.c.grade, classes.c.subject))
+        if grade: q = q.where(classes.c.grade == grade)
+        if subject: q = q.where(classes.c.subject == subject)
+        if class_id: q = q.where(classes.c.id == class_id)
+        rows = [r for r in conn.execute(q).fetchall() if not teacher_q or teacher_q in _fold(r.teacher_name or "")][:limit]
+        counts = {}
+        if rows:
+            ids = list({r.class_id for r in rows})
+            for r in conn.execute(select(attendance.c.class_id, attendance.c.session_date, attendance.c.status, func.count().label("n"))
+                                  .where(and_(attendance.c.class_id.in_(ids), attendance.c.session_date >= d_from.isoformat(),
+                                              attendance.c.session_date <= d_to.isoformat()))
+                                  .group_by(attendance.c.class_id, attendance.c.session_date, attendance.c.status)).fetchall():
+                counts.setdefault((r.class_id, r.session_date), {})[r.status] = r.n
+        subjects_all = sorted({x.subject for x in conn.execute(select(classes.c.subject).distinct()).fetchall() if x.subject}, key=_fold)
+    out = []
+    for r in rows:
+        c = counts.get((r.class_id, r.session_date), {})
+        out.append({"class_id": r.class_id, "date": r.session_date, "label": _att_class_label(r), "slot": _att_slot_text(r),
+                    "location": r.location or "", "teacher": _name_fmt(r.teacher_name) if r.teacher_name else "—",
+                    "P": c.get("P", 0), "L": c.get("L", 0), "E": c.get("E", 0), "A": c.get("A", 0),
+                    "total": sum(c.values()), "marked_by": _att_actor_label(r.marked_by), "updated_at": (r.updated_at or "")[:16]})
+    return out, subjects_all, (d_from, d_to)
+
+
+@app.route("/admin/attendance/summary/data")
+@admin_required
+def admin_attendance_summary_data():
+    """Aggregated (period) dashboard data — admin only; it lives in Quản lý lớp học / Quản lý học sinh next to the weekly dashboards."""
+    return jsonify(_att_admin_summary(request.args))
+
+
+@app.route("/admin/attendance")
+@admin_required
+def admin_attendance():
+    sessions_, subjects_all, (d_from, d_to) = _att_admin_sessions(request.args)
+    return render_template("admin/attendance.html", sessions=sessions_, subjects=subjects_all, d_from=d_from.isoformat(), d_to=d_to.isoformat(),
+                           grade=request.args.get("grade", type=int), subject=request.args.get("subject", ""),
+                           teacher=request.args.get("teacher", ""), readonly=False, base="/admin/attendance",
+                           statuses=ATT_STATUS)
+
+
+@app.route("/admin/attendance/session")
+@admin_required
+def admin_attendance_session():
+    """One session with its roster (admin may open and edit any date of the class's weekday)."""
+    class_id, d = request.args.get("class_id", type=int), _att_parse_date(request.args.get("date"))
+    with engine.connect() as conn:
+        cls = conn.execute(select(classes).where(classes.c.id == class_id)).fetchone() if class_id else None
+        if not cls or d is None:
+            return jsonify(ok=False, error="Thiếu lớp hoặc ngày."), 400
+        payload = _att_session_payload(conn, cls, d)
+    payload.update(ok=True, class_info={"id": cls.id, "label": _att_class_label(cls), "slot": _att_slot_text(cls)},
+                   marked_by_label=_att_actor_label(payload["marked_by"]) if payload["marked_by"] else None)
+    return jsonify(payload)
+
+
+@app.route("/admin/attendance/session", methods=["POST"])
+@admin_required
+def admin_attendance_session_save():
+    data = request.get_json(force=True, silent=True) or {}
+    d = _att_parse_date(data.get("date"))
+    with engine.begin() as conn:
+        cls = conn.execute(select(classes).where(classes.c.id == data.get("class_id"))).fetchone() if data.get("class_id") else None
+        if not cls or d is None:
+            return jsonify(ok=False, error="Thiếu lớp hoặc ngày."), 400
+        if d.weekday() + 2 != cls.day_of_week:
+            return jsonify(ok=False, error="Ngày phải trùng thứ học của lớp."), 400
+        if d > _today_vn():
+            return jsonify(ok=False, error="Không điểm danh trước ngày học."), 400
+        records = data.get("records")
+        if not isinstance(records, list) or not records:
+            return jsonify(ok=False, error="Chưa có dữ liệu điểm danh.")
+        saved, changed = _att_save(conn, cls, d, records, "admin")
+        if changed:
+            _log_admin_action(conn, "attendance_edit", f"Sửa điểm danh {_att_class_label(cls)} ngày {d.isoformat()}: {changed} thay đổi", class_id=cls.id)
+    return jsonify(ok=True, saved=saved, changed=changed)
+
+
+@app.route("/admin/attendance/export")
+@admin_required
+def admin_attendance_export():
+    """Excel: 'Tổng hợp theo buổi' + 'Chi tiết học sinh' for the filtered sessions."""
+    sessions_, _, (d_from, d_to) = _att_admin_sessions(request.args, limit=2000)
+    wb = openpyxl.Workbook(); wb.remove(wb.active)
+    headers = ["STT", "Ngày", "Lớp học", "Giờ học", "Phòng", "Giáo viên", "Sĩ số", "Có mặt", "Đi muộn", "Vắng có phép", "Vắng không phép", "Người điểm danh", "Cập nhật"]
+    rows = [[i, x["date"], x["label"], x["slot"], x["location"], x["teacher"], x["total"], x["P"], x["L"], x["E"], x["A"], x["marked_by"], x["updated_at"]]
+            for i, x in enumerate(sessions_, 1)]
+    _write_table_sheet(wb.create_sheet("Tổng hợp theo buổi"), f"Điểm danh từ {d_from.isoformat()} đến {d_to.isoformat()} ({len(sessions_)} buổi)",
+                       headers, rows, [6, 12, 36, 24, 20, 24, 8, 9, 9, 13, 15, 22, 17])
+    det_rows = []
+    if sessions_:
+        keys = {(x["class_id"], x["date"]): x for x in sessions_}
+        with engine.connect() as conn:
+            ids = list({k[0] for k in keys})
+            for r in conn.execute(select(attendance.c.class_id, attendance.c.session_date, attendance.c.status, attendance.c.note,
+                                         students.c.full_name, students.c.class_name)
+                                  .select_from(attendance.join(students, students.c.id == attendance.c.student_id))
+                                  .where(and_(attendance.c.class_id.in_(ids), attendance.c.session_date >= d_from.isoformat(),
+                                              attendance.c.session_date <= d_to.isoformat()))
+                                  .order_by(attendance.c.session_date, attendance.c.class_id, students.c.class_name, students.c.full_name)).fetchall():
+                x = keys.get((r.class_id, r.session_date))
+                if x:
+                    det_rows.append([r.session_date, x["label"], x["slot"], x["teacher"], _name_fmt(r.full_name), r.class_name or "",
+                                     ATT_STATUS.get(r.status, r.status), r.note or ""])
+    _write_table_sheet(wb.create_sheet("Chi tiết học sinh"), f"Chi tiết điểm danh ({len(det_rows)} dòng)",
+                       ["Ngày", "Lớp học", "Giờ học", "Giáo viên", "Học sinh", "Lớp", "Trạng thái", "Ghi chú"],
+                       [[i] + r for i, r in enumerate(det_rows, 1)] if False else det_rows, [12, 36, 24, 24, 26, 10, 16, 30])
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name=f"diem_danh_{d_from.isoformat()}_{d_to.isoformat()}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 

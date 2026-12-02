@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Điểm danh — {{ 'Quản trị lớp học' if readonly else 'Admin' }}{% endblock %}
+{% if readonly %}{% block hero %}{% endblock %}{% block head %}{% include "admin/_op_list_css.html" %}{% endblock %}{% endif %}
+
+{% block content %}
+{% if readonly %}
+  {% set op_active = 'attendance' %}{% set op_title = 'Điểm danh các buổi học' %}{% set op_icon = 'bi-clipboard-check' %}{% set op_count = sessions | length %}
+  {% include "admin/_op_nav.html" %}
+{% endif %}
+<div style="max-width:1200px;margin:0 auto;padding:{{ '8px' if readonly else '24px' }} 16px 24px;">
+
+  {% if not readonly %}
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap;">
+    <a href="{{ url_for('admin_index') }}" title="Về trang chủ"
+       style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:#F1F5F9;color:#64748B;text-decoration:none;border:1.5px solid #E2E8F0;flex-shrink:0;">
+      <i class="bi bi-arrow-left" style="font-size:.85rem;"></i>
+    </a>
+    <div>
+      <h4 style="margin:0;font-size:1.1rem;font-weight:800;color:#0c4a6e;"><i class="bi bi-clipboard-check me-2" style="color:#0D9488;"></i>Điểm danh các buổi học</h4>
+      <div style="font-size:.75rem;color:#64748B;margin-top:1px;">Kết quả giáo viên bộ môn điểm danh từng buổi · bấm <i class="bi bi-eye"></i> để xem hoặc sửa</div>
+    </div>
+    <a class="btn btn-sm btn-success fw-semibold ms-auto" style="border-radius:8px;font-size:.78rem;"
+       href="{{ base }}/export?from={{ d_from }}&to={{ d_to }}&grade={{ grade or '' }}&subject={{ subject }}&teacher={{ teacher }}">
+      <i class="bi bi-file-earmark-excel me-1"></i>Xuất Excel</a>
+    <span style="background:#F0FDFA;border:1.5px solid #99F6E4;color:#0F766E;font-size:.75rem;font-weight:700;padding:4px 12px;border-radius:20px;">{{ sessions | length }} buổi</span>
+  </div>
+  {% endif %}
+
+  <form method="get" style="background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px;padding:12px 16px;margin-bottom:14px;display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
+    {% macro fg(label) %}<div class="d-flex flex-column" style="gap:3px;"><label style="font-size:.66rem;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:.03em;margin:0;">{{ label }}</label>{{ caller() }}</div>{% endmacro %}
+    {% call fg('Từ ngày') %}<input type="date" name="from" value="{{ d_from }}" class="form-control form-control-sm">{% endcall %}
+    {% call fg('Đến ngày') %}<input type="date" name="to" value="{{ d_to }}" class="form-control form-control-sm">{% endcall %}
+    {% call fg('Khối') %}
+    <select name="grade" class="form-select form-select-sm"><option value="">Tất cả</option>{% for g in (10,11,12) %}<option value="{{ g }}" {{ 'selected' if grade == g }}>Khối {{ g }}</option>{% endfor %}</select>
+    {% endcall %}
+    {% call fg('Môn học') %}
+    <select name="subject" class="form-select form-select-sm" style="max-width:170px;"><option value="">Tất cả</option>{% for s in subjects %}<option value="{{ s }}" {{ 'selected' if subject == s }}>{{ s }}</option>{% endfor %}</select>
+    {% endcall %}
+    {% call fg('Giáo viên') %}<input type="search" name="teacher" value="{{ teacher }}" placeholder="Tên giáo viên…" class="form-control form-control-sm" style="width:170px;">{% endcall %}
+    <button class="btn btn-sm btn-primary" type="submit"><i class="bi bi-funnel me-1"></i>Lọc</button>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ base }}">Mặc định (30 ngày)</a>
+  </form>
+
+  <div style="background:#fff;border:1.5px solid #E2E8F0;border-radius:12px;overflow:hidden;">
+    {% if sessions %}
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:.82rem;">
+        <thead>
+          <tr style="background:#F8FAFC;border-bottom:2px solid #E2E8F0;text-align:left;">
+            {% for h in ["Ngày","Lớp học","Giờ học","Giáo viên","Sĩ số","Có mặt","Muộn","Vắng phép","Vắng KP","Điểm danh bởi",""] %}
+            <th style="padding:10px 10px;font-weight:700;color:#475569;white-space:nowrap;">{{ h }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in sessions %}
+          <tr style="border-bottom:1px solid #F1F5F9;" onmouseenter="this.style.background='#F8FAFC'" onmouseleave="this.style.background=''">
+            <td style="padding:8px 10px;white-space:nowrap;font-weight:600;">{{ s.date[8:10] }}/{{ s.date[5:7] }}/{{ s.date[:4] }}</td>
+            <td style="padding:8px 10px;">{{ s.label }}</td>
+            <td style="padding:8px 10px;white-space:nowrap;color:#475569;">{{ s.slot }}</td>
+            <td style="padding:8px 10px;white-space:nowrap;">{{ s.teacher }}</td>
+            <td style="padding:8px 10px;text-align:center;">{{ s.total }}</td>
+            <td style="padding:8px 10px;text-align:center;"><span class="badge" style="background:#DCFCE7;color:#166534;">{{ s.P }}</span></td>
+            <td style="padding:8px 10px;text-align:center;"><span class="badge" style="background:#FEF3C7;color:#92400E;">{{ s.L }}</span></td>
+            <td style="padding:8px 10px;text-align:center;"><span class="badge" style="background:#DBEAFE;color:#1E40AF;">{{ s.E }}</span></td>
+            <td style="padding:8px 10px;text-align:center;"><span class="badge" style="background:#FEE2E2;color:#B91C1C;">{{ s.A }}</span></td>
+            <td style="padding:8px 10px;white-space:nowrap;font-size:.76rem;color:#64748B;">{{ s.marked_by }}<div style="font-size:.68rem;color:#94A3B8;">{{ s.updated_at }}</div></td>
+            <td style="padding:8px 10px;text-align:center;">
+              <button type="button" class="btn btn-sm" style="border:1.5px solid #0D9488;color:#0F766E;border-radius:8px;padding:2px 8px;" title="{{ 'Xem' if readonly else 'Xem / sửa' }} điểm danh buổi này" aria-label="Xem điểm danh"
+                      onclick="openSession({{ s.class_id }}, '{{ s.date }}')"><i class="bi bi-eye"></i></button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div style="padding:48px 0;text-align:center;color:#94A3B8;"><i class="bi bi-clipboard-x" style="font-size:2rem;display:block;margin-bottom:10px;"></i>
+      <div style="font-size:.85rem;font-weight:600;">Chưa có buổi điểm danh nào trong khoảng này</div></div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="modal fade" id="modalSession" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+    <div class="modal-content" style="border-radius:16px;overflow:hidden;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#0F766E,#14B8A6);border:none;padding:14px 20px;">
+        <div><h5 class="modal-title fw-bold text-white mb-0" id="msTitle">Điểm danh</h5>
+          <div id="msSub" style="font-size:.78rem;color:rgba(255,255,255,.85);margin-top:2px;"></div></div>
+        <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-0"><div id="msBody" class="p-3"></div></div>
+      {% if not readonly %}<div class="modal-footer" id="msFoot" style="border-top:1px solid #E2E8F0;">
+        <span id="msInfo" class="me-auto text-muted" style="font-size:.78rem;"></span>
+        <button class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
+        <button class="btn btn-sm fw-semibold text-white" id="msSave" style="background:#0D9488;border-radius:8px;" onclick="saveSession()"><i class="bi bi-check2-circle me-1"></i>Lưu thay đổi</button>
+      </div>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const _BASE = {{ base | tojson }}, _RO = {{ 'true' if readonly else 'false' }};
+const _ST = {{ statuses | tojson }};
+const _STC = {P:['#DCFCE7','#166534'], L:['#FEF3C7','#92400E'], E:['#DBEAFE','#1E40AF'], A:['#FEE2E2','#B91C1C']};
+const _esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+let _cur = null;
+
+async function openSession(classId, date) {
+  _cur = {classId, date};
+  document.getElementById('msTitle').textContent = 'Điểm danh ngày ' + date.split('-').reverse().join('/');
+  document.getElementById('msSub').textContent = '';
+  const body = document.getElementById('msBody');
+  body.innerHTML = '<div class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Đang tải...</div>';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalSession')).show();
+  try {
+    const d = await (await fetch(`${_BASE}/session?class_id=${classId}&date=${date}`)).json();
+    if (!d.ok) throw new Error(d.error);
+    document.getElementById('msSub').textContent = d.class_info.label + ' · ' + d.class_info.slot;
+    const info = document.getElementById('msInfo');
+    if (info) info.textContent = d.taken ? `Điểm danh bởi ${d.marked_by_label || '—'} lúc ${(d.marked_at || '').slice(0,16)}` : 'Buổi này chưa được điểm danh';
+    body.innerHTML = `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.82rem;">
+      <thead><tr style="background:#F8FAFC;color:#64748B;font-size:.74rem;text-align:left;"><th style="padding:7px 8px;width:40px;">STT</th><th style="padding:7px 8px;">Học sinh</th><th style="padding:7px 8px;">Lớp</th><th style="padding:7px 8px;">Trạng thái</th><th style="padding:7px 8px;">Ghi chú</th></tr></thead><tbody>` +
+      d.students.map((s, i) => `<tr data-sid="${s.student_id}" style="border-bottom:1px solid #F1F5F9;">
+        <td style="padding:6px 8px;color:#94A3B8;">${i + 1}</td>
+        <td style="padding:6px 8px;font-weight:600;">${_esc(s.full_name)}${s.left ? ' <span style="font-size:.64rem;color:#B45309;">(đã rời lớp)</span>' : ''}</td>
+        <td style="padding:6px 8px;color:#475569;">${_esc(s.class_name)}</td>
+        <td style="padding:6px 8px;">${_RO ? `<span class="badge" style="background:${_STC[s.status][0]};color:${_STC[s.status][1]};">${_ST[s.status]}</span>` :
+          `<select class="form-select form-select-sm st-sel" style="width:auto;font-weight:600;color:${_STC[s.status][1]};background:${_STC[s.status][0]};" onchange="this.style.background=_STC[this.value][0];this.style.color=_STC[this.value][1]">` +
+          Object.entries(_ST).map(([k, v]) => `<option value="${k}" ${k === s.status ? 'selected' : ''}>${v}</option>`).join('') + '</select>'}</td>
+        <td style="padding:6px 8px;">${_RO ? _esc(s.note) : `<input class="form-control form-control-sm st-note" maxlength="200" value="${_esc(s.note)}" placeholder="Ghi chú…">`}</td></tr>`).join('') +
+      '</tbody></table></div>' + (d.students.length ? '' : '<div class="text-center text-muted py-4">Lớp chưa có học sinh.</div>');
+  } catch (e) { body.innerHTML = `<div class="alert alert-danger m-0">${_esc(e.message || 'Không thể tải buổi điểm danh.')}</div>`; }
+}
+
+async function saveSession() {
+  const records = [...document.querySelectorAll('#msBody tr[data-sid]')].map(tr => ({
+    student_id: +tr.dataset.sid, status: tr.querySelector('.st-sel').value, note: tr.querySelector('.st-note').value }));
+  const btn = document.getElementById('msSave'); btn.disabled = true;
+  try {
+    const d = await (await fetch(`${_BASE}/session`, { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ class_id: _cur.classId, date: _cur.date, records }) })).json();
+    if (!d.ok) { showAlert(d.error || 'Không lưu được.', 'error'); btn.disabled = false; return; }
+    showAlert(d.changed ? `Đã lưu ${d.changed} thay đổi.` : 'Không có thay đổi nào.', 'success');
+    setTimeout(() => location.reload(), 700);
+  } catch { showAlert('Lỗi kết nối.', 'error'); btn.disabled = false; }
+}
+</script>
+{% endblock %}

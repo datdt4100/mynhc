@@ -55,9 +55,12 @@
       <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Môn</span>
       <button class="filter-tab active" id="subjTab_all" onclick="_setSubject(null)">Tất cả</button>
     </div>
-    <div class="d-flex align-items-center gap-2 flex-wrap" id="topicFilterRow">
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="topicFilterRow">
       <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Chuyên đề</span>
       <button class="filter-tab active" id="topicTab_all" onclick="_setTopic(null)">Tất cả</button>
+    </div>
+    <div class="d-flex align-items-center gap-2 flex-wrap" id="statusFilterRow">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Trạng thái</span>
     </div>
   </div>
 
@@ -189,6 +192,7 @@ let _allClasses   = [];
 let _filterGrade  = null;
 let _filterSubject = null;
 let _filterTopic = null;      // null = all, '' = "Cơ bản" (no chuyên đề), else the chuyên đề name
+let _filterStatus = null;     // null = all, 'active' = Hoạt động, 'inactive' = Chưa đủ điều kiện
 let _currentClassId = null;
 const DAY_NAMES = {2:'Thứ 2',3:'Thứ 3',4:'Thứ 4',5:'Thứ 5',6:'Thứ 6',7:'Thứ 7'};
 
@@ -205,6 +209,23 @@ function _setSubject(s) {
   _filterSubject = s;
   _setSubjectActive(s);
   _renderClasses();
+}
+function _setStatus(v) {
+  _filterStatus = v;
+  _renderClasses();
+}
+/* Trạng thái: Hoạt động = lớp đã có giáo viên được phân công và đã xếp phòng; Chưa đủ điều kiện = thiếu một trong hai.
+   Counts follow the other filters (khối / môn / chuyên đề) so they show what each choice would give. */
+function _renderStatusTabs() {
+  const base = _filtered(true);
+  const nAct = base.filter(c => c.is_active).length, nIna = base.length - nAct;
+  const tab = (key, label, n, tip) => `<button class="filter-tab${_filterStatus === key ? ' active' : ''}" title="${_escCd(tip)}"
+      onclick="_setStatus(${key === null ? 'null' : "'" + key + "'"})">${label} <span style="font-size:.66rem;font-weight:700;opacity:.8;margin-left:2px;">${n}</span></button>`;
+  document.getElementById('statusFilterRow').innerHTML =
+    '<span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Trạng thái</span>' +
+    tab(null, 'Tất cả', base.length, 'Mọi lớp') +
+    tab('active', 'Hoạt động', nAct, 'Lớp đã có giáo viên và đã xếp phòng') +
+    tab('inactive', 'Chưa đủ điều kiện', nIna, 'Lớp chưa có giáo viên được phân công hoặc chưa xếp phòng');
 }
 function _setTopic(v) {
   _filterTopic = v;
@@ -262,16 +283,18 @@ async function _loadClasses() {
 
 function _escCd(v) { return String(v).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])); }
 
-function _filtered() {
+function _filtered(ignoreStatus) {
   return _allClasses.filter(c => {
     if (_filterGrade !== null && c.grade !== _filterGrade) return false;
     if (_filterSubject !== null && (c.subject || c.subject_group || '') !== _filterSubject) return false;
     if (_filterTopic !== null && (c.chuyen_de || '').trim() !== _filterTopic) return false;
+    if (!ignoreStatus && _filterStatus !== null && (_filterStatus === 'active') !== !!c.is_active) return false;
     return true;
   });
 }
 
 function _renderClasses() {
+  _renderStatusTabs();
   const list = _filtered();
   const body = document.getElementById('classesBody');
   if (!list.length) {

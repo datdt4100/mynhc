@@ -118,6 +118,12 @@
       <i class="bi bi-pencil-square me-1"></i><strong>Đang điều chỉnh lịch phòng.</strong>
       Bấm hoặc kéo trên các ô để đổi giữa <span style="background:#E5E7EB;border-radius:4px;padding:0 6px;font-weight:700;">Bận</span> và <span style="background:#DCFCE7;border-radius:4px;padding:0 6px;font-weight:700;color:#166534;">Rảnh</span>.
       Ô đã có lớp được khoá. Thay đổi được lưu ngay. Bấm <strong>Xong</strong> để quay lại xếp phòng.
+      <div style="margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span style="display:inline-block;width:14px;height:14px;border-radius:4px;border:2px solid #7C3AED;background:#fff;"></span>
+        <span>Ô viền tím = đã thay đổi trong lần điều chỉnh này</span>
+        <span style="color:#C4B5FD;">|</span>
+        <strong id="schedEditSummary" style="color:#4C1D95;">Chưa thay đổi lịch phòng nào</strong>
+      </div>
     </div>
     <div class="rg-scroll">
       <div id="roomGridWrap">
@@ -234,6 +240,7 @@ const _RG_TH = 'padding:5px 8px;background:linear-gradient(135deg,#075985,#0EA5E
 
 let _gridData    = null;
 let _editMode    = false;     // room schedule adjust mode (busy / free only)
+let _editOrig    = null;      // snapshot of the busy cells when adjust mode was entered (to mark what changed)
 let _gridSession = 'morning';
 let _regCtx      = null;
 const _API = {
@@ -263,6 +270,7 @@ async function loadRoomGrid() {
     const res = await fetch(_API.roomGrid);
     _gridData = await res.json();
     _renderGridView();
+    _updateEditSummary();
   } catch {
     wrap.innerHTML = '<div class="p-4 text-danger">Lỗi tải dữ liệu phòng.</div>';
   }
@@ -361,9 +369,10 @@ function _renderGridView() {
         if (_editMode) {
           // adjust mode: one cell per tiết, each is only busy or free
           const busy = isBusy(room, d, tt);
-          h += `<td style="${TD}${sep}" title="${busy ? 'Bận' : 'Rảnh'} · tiết ${tt} — bấm để đổi">
-            <div class="edit-cell" data-room="${_gesc(room)}" data-day="${d}" data-tiet="${tt}" data-busy="${busy ? 1 : 0}"
-                 style="${IH}cursor:pointer;display:flex;align-items:center;justify-content:center;user-select:none;${_editCellStyle(busy)}">
+          const changed = !!_editOrig && (busy !== _editOrig.has(_bkey(room, d, ses, tt)));
+          h += `<td style="${TD}${sep}" title="${busy ? 'Bận' : 'Rảnh'} · tiết ${tt} — bấm để đổi${changed ? ' (đã thay đổi)' : ''}">
+            <div class="edit-cell" data-room="${_gesc(room)}" data-day="${d}" data-tiet="${tt}" data-busy="${busy ? 1 : 0}" data-changed="${changed ? 1 : 0}"
+                 style="${IH}cursor:pointer;display:flex;align-items:center;justify-content:center;user-select:none;${_editCellStyle(busy, changed)}">
               <span class="ec-label" style="font-size:.56rem;font-weight:700;">${busy ? 'Bận' : ''}</span>
             </div></td>`;
           tt++;
@@ -406,14 +415,40 @@ function _renderGridView() {
 
 
 /* ───────── Điều chỉnh lịch phòng: chỉ bận / rảnh ───────── */
-function _editCellStyle(busy) {
-  return busy
-    ? 'background:repeating-linear-gradient(45deg,#E5E7EB,#E5E7EB 4px,#F3F4F6 4px,#F3F4F6 8px);border:1.5px solid #9CA3AF;color:#6B7280;'
-    : 'background:#DCFCE7;border:1.5px solid #86EFAC;color:#166534;';
+function _editCellStyle(busy, changed) {
+  const bg = busy
+    ? 'background:repeating-linear-gradient(45deg,#E5E7EB,#E5E7EB 4px,#F3F4F6 4px,#F3F4F6 8px);color:#6B7280;'
+    : 'background:#DCFCE7;color:#166534;';
+  const border = changed ? 'border:2.5px solid #7C3AED;box-shadow:0 0 0 1px #DDD6FE;'      // changed in this session
+                         : (busy ? 'border:1.5px solid #9CA3AF;box-shadow:none;' : 'border:1.5px solid #86EFAC;box-shadow:none;');
+  return bg + border;
+}
+const _bkey = (room, day, ses, tiet) => `${room}|${day}|${ses}|${tiet}`;
+function _busyNow() { return new Set(_gridData.ext_busy.map(e => _bkey(e.room, e.day, e.session, e.tiet))); }
+function _changedKeys() {
+  if (!_editOrig || !_gridData) return [];
+  const now = _busyNow(), out = [];
+  now.forEach(k => { if (!_editOrig.has(k)) out.push(k); });
+  _editOrig.forEach(k => { if (!now.has(k)) out.push(k); });
+  return out;
+}
+function _updateEditSummary() {
+  const el = document.getElementById('schedEditSummary'); if (!el) return;
+  const keys = _changedKeys();
+  if (!keys.length) { el.textContent = 'Chưa thay đổi lịch phòng nào'; el.title = ''; return; }
+  const rooms = [...new Set(keys.map(k => k.split('|')[0]))];
+  el.textContent = `Thay đổi lịch của ${rooms.length} phòng (${keys.length} ô)`;
+  el.title = rooms.join('\n');
 }
 function toggleSchedEdit() {
   if (!_PERM.roomSchedule) return;
   _editMode = !_editMode;
+  if (_editMode) { _editOrig = _busyNow(); }
+  else {
+    const n = _changedKeys(); _editOrig = null;
+    if (n.length) showAlert(`Đã lưu thay đổi lịch của ${new Set(n.map(k => k.split('|')[0])).size} phòng.`, 'success');
+  }
+  _updateEditSummary();
   document.getElementById('schedEditBanner').style.display = _editMode ? '' : 'none';
   document.getElementById('btnEditSchedLabel').textContent = _editMode ? 'Xong' : 'Điều chỉnh';
   document.getElementById('btnEditSchedIcon').className = 'bi ' + (_editMode ? 'bi-check2-circle' : 'bi-pencil-square');
@@ -428,12 +463,15 @@ function _egApply(cell) {
   const room = cell.dataset.room, day = +cell.dataset.day, tiet = +cell.dataset.tiet, busy = _egValue === 'busy';
   if ((cell.dataset.busy === '1') === busy) return;
   cell.dataset.busy = busy ? 1 : 0;
-  cell.style.cssText += _editCellStyle(busy);
+  const changed = !!_editOrig && (busy !== _editOrig.has(_bkey(room, day, _gridSession, tiet)));
+  cell.dataset.changed = changed ? 1 : 0;
+  cell.style.cssText += _editCellStyle(busy, changed);
   cell.querySelector('.ec-label').textContent = busy ? 'Bận' : '';
-  cell.parentElement.title = (busy ? 'Bận' : 'Rảnh') + ` · tiết ${tiet} — bấm để đổi`;
+  cell.parentElement.title = (busy ? 'Bận' : 'Rảnh') + ` · tiết ${tiet} — bấm để đổi` + (changed ? ' (đã thay đổi)' : '');
   // keep the local data in sync so a re-render shows the same state
   _gridData.ext_busy = _gridData.ext_busy.filter(e => !(e.room === room && e.day === day && e.session === _gridSession && e.tiet === tiet));
   if (busy) _gridData.ext_busy.push({room, day, session: _gridSession, tiet});
+  _updateEditSummary();
   _egPending.set(`${room}|${day}|${tiet}`, {room, day, session: _gridSession, tiet, busy});
 }
 async function _egFlush() {

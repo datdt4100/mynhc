@@ -95,6 +95,9 @@
                 {% if op.perm_room_swap %}
                 <span class="perm-chip perm-chip-on"><i class="bi bi-arrow-left-right"></i>Đổi phòng</span>
                 {% endif %}
+                {% if op.perm_room_schedule %}
+                <span class="perm-chip perm-chip-on"><i class="bi bi-calendar3"></i>Lịch phòng bận/rảnh</span>
+                {% endif %}
                 {% if op.perm_student_view %}
                 <span class="perm-chip perm-chip-on"><i class="bi bi-people-fill"></i>Xem DS HS</span>
                 {% endif %}
@@ -110,7 +113,7 @@
                 {% if op.perm_delete_students %}
                 <span class="perm-chip perm-chip-on"><i class="bi bi-person-dash"></i>Xoá HS khỏi lớp</span>
                 {% endif %}
-                {% if not op.perm_room_assign and not op.perm_room_swap and not op.perm_student_view and not op.perm_student_export and not op.perm_manage_teachers and not op.perm_manage_students and not op.perm_delete_students %}
+                {% if not op.perm_room_assign and not op.perm_room_swap and not op.perm_room_schedule and not op.perm_student_view and not op.perm_student_export and not op.perm_manage_teachers and not op.perm_manage_students and not op.perm_delete_students %}
                 <span class="perm-chip perm-chip-off"><i class="bi bi-eye"></i>Chỉ xem</span>
                 {% endif %}
               </div>
@@ -119,7 +122,7 @@
               <button onclick="openEditPerms(this)"
                       data-op-id="{{ op.id }}"
                       data-op-name="{{ op.full_name | e }}"
-                      data-op-perms='{{ {'perm_room_assign': op.perm_room_assign, 'perm_room_swap': op.perm_room_swap, 'perm_student_view': op.perm_student_view, 'perm_student_export': op.perm_student_export, 'perm_manage_teachers': op.perm_manage_teachers, 'perm_manage_students': op.perm_manage_students, 'perm_delete_students': op.perm_delete_students} | tojson }}'
+                      data-op-perms='{{ {'perm_room_assign': op.perm_room_assign, 'perm_room_swap': op.perm_room_swap, 'perm_room_schedule': op.perm_room_schedule, 'perm_student_view': op.perm_student_view, 'perm_student_export': op.perm_student_export, 'perm_manage_teachers': op.perm_manage_teachers, 'perm_manage_students': op.perm_manage_students, 'perm_delete_students': op.perm_delete_students} | tojson }}'
                       class="btn btn-sm" style="font-size:.72rem;padding:2px 8px;border-radius:6px;background:#F5F3FF;color:#7C3AED;border:1px solid #DDD6FE;">
                 <i class="bi bi-shield-check me-1"></i>Quyền
               </button>
@@ -191,6 +194,13 @@
                 <label for="c_perm_room_swap">
                   <div class="perm-check-label">Đổi phòng</div>
                   <div class="perm-check-desc">Chuyển lớp đã xếp phòng sang phòng trống khác trong cùng khung giờ. Không thêm mới hay gỡ phòng.</div>
+                </label>
+              </div>
+              <div class="perm-check-row">
+                <input type="checkbox" name="perm_room_schedule" id="c_perm_room_schedule" value="1">
+                <label for="c_perm_room_schedule">
+                  <div class="perm-check-label">Chỉnh lịch phòng</div>
+                  <div class="perm-check-desc">Đánh dấu phòng bận / rảnh theo từng buổi, từng tiết (nút “Điều chỉnh” trong Lịch phòng chi tiết). Không xếp, gỡ hay đổi lớp.</div>
                 </label>
               </div>
 
@@ -302,6 +312,13 @@
             <div class="perm-check-desc">Chuyển lớp đã xếp phòng sang phòng trống khác trong cùng khung giờ.</div>
           </label>
         </div>
+        <div class="perm-check-row">
+          <input type="checkbox" id="ep_room_schedule">
+          <label for="ep_room_schedule">
+            <div class="perm-check-label">Chỉnh lịch phòng</div>
+            <div class="perm-check-desc">Đánh dấu phòng bận / rảnh theo từng buổi, từng tiết. Không xếp, gỡ hay đổi lớp.</div>
+          </label>
+        </div>
         <span class="perm-section-label mt-3">Học sinh</span>
         <div class="perm-check-row">
           <input type="checkbox" id="ep_student_view">
@@ -403,6 +420,7 @@ function openEditPerms(btn) {
   document.getElementById('permModalName').textContent = name;
   document.getElementById('ep_room_assign').checked      = !!perms.perm_room_assign;
   document.getElementById('ep_room_swap').checked        = !!perms.perm_room_swap;
+  document.getElementById('ep_room_schedule').checked    = !!perms.perm_room_schedule;
   document.getElementById('ep_student_view').checked     = !!perms.perm_student_view;
   document.getElementById('ep_student_export').checked   = !!perms.perm_student_export;
   document.getElementById('ep_manage_teachers').checked  = !!perms.perm_manage_teachers;
@@ -437,6 +455,7 @@ async function savePerms() {
   const payload = {
     perm_room_assign:    document.getElementById('ep_room_assign').checked,
     perm_room_swap:      document.getElementById('ep_room_swap').checked,
+    perm_room_schedule:  document.getElementById('ep_room_schedule').checked,
     perm_student_view:   document.getElementById('ep_student_view').checked,
     perm_student_export: document.getElementById('ep_student_export').checked,
     perm_manage_teachers:document.getElementById('ep_manage_teachers').checked,
@@ -457,12 +476,13 @@ async function savePerms() {
         let html = '';
         if (payload.perm_room_assign)    html += '<span class="perm-chip perm-chip-on"><i class="bi bi-geo-alt-fill"></i>Xếp/Gỡ phòng</span> ';
         if (payload.perm_room_swap)      html += '<span class="perm-chip perm-chip-on"><i class="bi bi-arrow-left-right"></i>Đổi phòng</span> ';
+        if (payload.perm_room_schedule)  html += '<span class="perm-chip perm-chip-on"><i class="bi bi-calendar3"></i>Lịch phòng bận/rảnh</span> ';
         if (payload.perm_student_view) html += '<span class="perm-chip perm-chip-on"><i class="bi bi-people-fill"></i>Xem DS HS</span> ';
         if (payload.perm_student_view && payload.perm_student_export) html += '<span class="perm-chip perm-chip-on"><i class="bi bi-download"></i>Tải DS HS</span> ';
         if (payload.perm_manage_teachers) html += '<span class="perm-chip perm-chip-on"><i class="bi bi-person-video3"></i>QL GV</span> ';
         if (payload.perm_manage_students) html += '<span class="perm-chip perm-chip-on"><i class="bi bi-people"></i>QL HS</span> ';
         if (payload.perm_student_view && payload.perm_delete_students) html += '<span class="perm-chip perm-chip-on"><i class="bi bi-person-dash"></i>Xoá HS khỏi lớp</span>';
-        if (!payload.perm_room_assign && !payload.perm_room_swap && !payload.perm_student_view && !payload.perm_student_export && !payload.perm_manage_teachers && !payload.perm_manage_students && !payload.perm_delete_students)
+        if (!payload.perm_room_assign && !payload.perm_room_swap && !payload.perm_room_schedule && !payload.perm_student_view && !payload.perm_student_export && !payload.perm_manage_teachers && !payload.perm_manage_students && !payload.perm_delete_students)
           html = '<span class="perm-chip perm-chip-off"><i class="bi bi-eye"></i>Chỉ xem</span>';
         chipsEl.innerHTML = html;
       }

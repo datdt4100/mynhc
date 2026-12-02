@@ -260,6 +260,7 @@ operators = Table(
     Column("password_hash", Text, nullable=False),
     Column("perm_room_assign",      Integer, nullable=False, server_default="0"),
     Column("perm_room_swap",        Integer, nullable=False, server_default="0"),
+    Column("perm_room_schedule",    Integer, nullable=False, server_default="0"),   # edit room busy / free only
     Column("perm_student_view",     Integer, nullable=False, server_default="0"),
     Column("perm_student_export",   Integer, nullable=False, server_default="0"),
     Column("perm_delete_students",  Integer, nullable=False, server_default="0"),
@@ -347,6 +348,7 @@ def init_db():
         for col_def in [
             "ALTER TABLE operators ADD COLUMN perm_room_assign      INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_room_swap        INTEGER DEFAULT 0",
+            "ALTER TABLE operators ADD COLUMN perm_room_schedule    INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_student_view     INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_student_export   INTEGER DEFAULT 0",
             "ALTER TABLE operators ADD COLUMN perm_manage_teachers  INTEGER DEFAULT 0",
@@ -415,6 +417,14 @@ def init_db():
         try:
             conn.execute(text("ALTER TABLE rooms ADD COLUMN conflict_check INTEGER NOT NULL DEFAULT 1"))
             conn.execute(text("UPDATE rooms SET conflict_check = 1 WHERE conflict_check IS NULL"))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+        # Room schedule is now just busy / free per room, session and tiết: drop the legacy per-grade restrictions and
+        # make every room check conflicts (idempotent).
+        try:
+            conn.execute(text("DELETE FROM room_grade_slots"))
+            conn.execute(text("UPDATE rooms SET conflict_check = 1"))
             conn.commit()
         except Exception:
             conn.rollback()
@@ -1136,7 +1146,7 @@ def _available_rooms(conn, dow, st, ss, dur, grade, subject, exclude_class_id=No
     end = ss + dur - 1
     room_rows_all = conn.execute(select(rooms)).fetchall()
     all_rooms = sorted([r.name for r in room_rows_all], key=_room_sort_key)
-    conflict_rooms = {r.name for r in room_rows_all if r.conflict_check}
+    conflict_rooms = set(all_rooms)       # every room holds one class per slot (Thể dục may share, see below)
     booked_filter = and_(classes.c.day_of_week == dow, classes.c.session_type == st,
                          classes.c.location.isnot(None),
                          classes.c.start_session <= end,
@@ -1151,21 +1161,12 @@ def _available_rooms(conn, dow, st, ss, dur, grade, subject, exclude_class_id=No
         select(room_external_busy.c.room_name).where(and_(
             room_external_busy.c.day_of_week == dow, room_external_busy.c.session_type == st,
             room_external_busy.c.tiet >= ss, room_external_busy.c.tiet <= end))).fetchall()}
-    grade_blocked_set = set()
-    if grade:
-        for r in conn.execute(select(room_grade_slots.c.room_name, room_grade_slots.c.available_grades).where(and_(
-                room_grade_slots.c.day_of_week == dow, room_grade_slots.c.session_type == st,
-                room_grade_slots.c.tiet >= ss, room_grade_slots.c.tiet <= end))).fetchall():
-            if str(grade) not in [g.strip() for g in r.available_grades.split(",")]:
-                grade_blocked_set.add(r.room_name)
     unavailable = {}
     for r in all_rooms:
         if r in booked_set and r in conflict_rooms:
             unavailable[r] = "đã có lớp khác"
         elif r in ext_busy_set:
-            unavailable[r] = "bận (lịch ngoài)"
-        elif r in grade_blocked_set:
-            unavailable[r] = "không dành cho khối này"
+            unavailable[r] = "bận (lịch phòng)"
     return all_rooms, unavailable
 
 
@@ -1623,6 +1624,7 @@ def login_step2():
         session["full_name"]             = op.full_name
         session["op_perm_room_assign"]      = bool(op.perm_room_assign)
         session["op_perm_room_swap"]        = bool(op.perm_room_swap)
+        session["op_perm_room_schedule"]    = bool(op.perm_room_schedule)
         session["op_perm_student_view"]     = bool(op.perm_student_view)
         session["op_perm_student_export"]   = bool(op.perm_student_export)
         session["op_perm_manage_teachers"]  = bool(op.perm_manage_teachers)
@@ -1988,22 +1990,9 @@ def teacher_register_class():
                         room_external_busy.c.tiet <= end_session,
                     ))
                 ).fetchall()}
-                grade_blocked_locs = set()
-                for gr in conn.execute(
-                    select(room_grade_slots.c.room_name, room_grade_slots.c.available_grades).where(and_(
-                        room_grade_slots.c.day_of_week == day_of_week,
-                        room_grade_slots.c.session_type == session_type,
-                        room_grade_slots.c.tiet >= start_session,
-                        room_grade_slots.c.tiet <= end_session,
-                    ))
-                ).fetchall():
-                    allowed = [g.strip() for g in gr.available_grades.split(",")]
-                    if str(grade) not in allowed:
-                        grade_blocked_locs.add(gr.room_name)
                 free_rooms = [r.name for r in all_rooms_rows
                               if r.name not in booked_locs
-                              and r.name not in ext_busy_locs
-                              and r.name not in grade_blocked_locs]
+                              and r.name not in ext_busy_locs]
                 if not free_rooms:
                     return jsonify(ok=False, error="Không còn phòng trống cho khung giờ này.")
 
@@ -3224,43 +3213,34 @@ def admin_rooms_busy_upload():
                         col_map[ci] = (ses, dow)
                     break
 
-        # Detect new format: check if header has "xung đột" / "kt xung" / "conflict" column
+        # Tiết column: auto-detected from the header (also accepts old files that still have a "Kt xung đột" column)
         conflict_col = None
-        tiet_col = 2  # default old format: col C (index 2)
+        tiet_col = 2  # default: col C (index 2)
         for ci, h in enumerate(header):
             hl = h.lower()
             if any(k in hl for k in ("xung đột", "xung dot", "conflict", "kt xung", "kt.xung")):
-                conflict_col = ci
+                conflict_col = ci          # ignored now; only used to locate the day columns of old files
             if "tiết" in hl or "tiet" in hl:
                 tiet_col = ci
 
         # Fallback: if header detection fails, use fixed col positions
         if len(col_map) < 12:
-            # New format (16 cols, tiết at index 3): sessions at cols 4-15
-            # Old format (15 cols, tiết at index 2): sessions at cols 3-14
+            # Old file with the extra "Kt xung đột" column: sessions at cols 4-15; otherwise cols 3-14
             offset = 4 if conflict_col is not None else 3
             col_map = {offset + i: v for i, v in enumerate(_BUSY_COL_MAP)}
 
         added = 0
         current_room = None
-        current_conflict_check = 1  # default: check conflicts
         rows_data = list(ws.iter_rows(min_row=2, values_only=True))
         seen_rooms = []
-        room_conflict_map = {}  # {room_name: 0/1}
 
-        def _parse_grades(raw):
-            """'10 - 11' / '10-11' → '10,11'; '10' → '10'; 'x'/'X' → None (busy); '' → skip"""
-            s = str(raw).strip().lower()
-            if not s or s == "none":
-                return "skip"          # blank → phòng trống, không giới hạn khối
-            if s in ("x",):
-                return None            # busy
-            # Normalise separators: '10 - 11', '10-11', '10,11'
-            import re
-            nums = re.findall(r'\d+', s)
-            if nums:
-                return ",".join(nums)  # '10,11' or '10' or '11'
-            return None                # unrecognised → treat as busy
+        def _is_busy_mark(raw):
+            """A cell is either free (blank) or busy. 'x' (or any other text) = busy.
+            Old grade marks such as '10' / '10-11' meant 'only these grades are free' → now simply free."""
+            s_ = str(raw).strip().lower()
+            if not s_ or s_ == "none":
+                return False
+            return not re.fullmatch(r"[\d\s,\-–]+", s_)
 
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM room_external_busy"))
@@ -3271,13 +3251,6 @@ def admin_rooms_busy_upload():
                     current_room = str(row[1]).strip()
                     if current_room not in seen_rooms:
                         seen_rooms.append(current_room)
-                    # Read conflict_check from new column C when room name first appears
-                    if conflict_col is not None and conflict_col < len(row):
-                        cc_val = str(row[conflict_col] or "").strip().lower()
-                        current_conflict_check = 0 if cc_val in ("", "0", "không", "khong", "n", "no") else 1
-                    else:
-                        current_conflict_check = 1
-                    room_conflict_map[current_room] = current_conflict_check
                 # tiết column (auto-detected or fallback)
                 tiet_val = row[tiet_col] if tiet_col < len(row) else None
                 if not current_room or not tiet_val:
@@ -3291,32 +3264,19 @@ def admin_rooms_busy_upload():
 
                 for ci, (ses, dow) in col_map.items():
                     raw = row[ci] if ci < len(row) else None
-                    if raw is None:
-                        continue
-                    grades = _parse_grades(raw)
-                    if grades == "skip":
-                        continue           # phòng trống không hạn chế → bỏ qua
-                    elif grades is None:
-                        conn.execute(insert(room_external_busy).values(
-                            room_name=current_room, day_of_week=dow,
-                            session_type=ses, tiet=tiet,
-                        ))
-                        added += 1
-                    else:
-                        conn.execute(insert(room_grade_slots).values(
-                            room_name=current_room, day_of_week=dow,
-                            session_type=ses, tiet=tiet,
-                            available_grades=grades,
-                        ))
-                        added += 1
+                    if raw is None or not _is_busy_mark(raw):
+                        continue           # blank → phòng rảnh
+                    conn.execute(insert(room_external_busy).values(
+                        room_name=current_room, day_of_week=dow, session_type=ses, tiet=tiet,
+                    ))
+                    added += 1
 
-            # Sync room names + conflict_check into rooms table
+            # Sync room names into the rooms table
             for rn in seen_rooms:
-                cc = room_conflict_map.get(rn, 1)
                 conn.execute(text(
-                    "INSERT INTO rooms (name, conflict_check) VALUES (:n, :cc) "
-                    "ON CONFLICT (name) DO UPDATE SET conflict_check=:cc"
-                ), {"n": rn, "cc": cc})
+                    "INSERT INTO rooms (name, conflict_check) VALUES (:n, 1) "
+                    "ON CONFLICT (name) DO UPDATE SET conflict_check=1"
+                ), {"n": rn})
 
         _bump(event_type="schedule")
         return jsonify(ok=True, added=added, rooms_synced=len(seen_rooms))
@@ -3336,42 +3296,30 @@ def admin_rooms_busy_clear():
 @app.route("/admin/rooms/schedule")
 @admin_required
 def admin_rooms_schedule():
+    """Room schedule editor data: the rooms and, per room, the busy (room, day, session, tiết) cells. Everything else is free."""
     with engine.connect() as conn:
-        room_rows = conn.execute(select(rooms).order_by(rooms.c.name)).fetchall()
-        all_rooms = [r.name for r in room_rows]
-        conflict_map = {r.name: bool(r.conflict_check) for r in room_rows}
+        all_rooms = [r.name for r in conn.execute(select(rooms).order_by(rooms.c.name)).fetchall()]
         busy_rows = conn.execute(select(room_external_busy)).fetchall()
-        grade_rows = conn.execute(select(room_grade_slots)).fetchall()
     busy_map = {}
     for r in busy_rows:
-        key = f"{r.day_of_week}_{r.session_type}_{r.tiet}"
-        busy_map.setdefault(r.room_name, []).append(key)
-    grade_map = {}
-    for r in grade_rows:
-        key = f"{r.day_of_week}_{r.session_type}_{r.tiet}"
-        if r.room_name not in grade_map:
-            grade_map[r.room_name] = {}
-        grade_map[r.room_name][key] = r.available_grades
-    return jsonify(rooms=all_rooms, busy=busy_map, grade_map=grade_map, conflict_map=conflict_map)
+        busy_map.setdefault(r.room_name, []).append(f"{r.day_of_week}_{r.session_type}_{r.tiet}")
+    return jsonify(rooms=all_rooms, busy=busy_map)
 
 
 @app.route("/admin/rooms/schedule", methods=["POST"])
 @admin_required
 def admin_rooms_schedule_save():
     data = request.get_json(force=True)
-    room_list    = [str(r).strip() for r in data.get("rooms", []) if str(r).strip()]
-    busy_map     = data.get("busy", {})
-    grade_map    = data.get("grade_map", {})  # {room: {key: "10,11"}}
-    conflict_map = data.get("conflict_map", {})  # {room: bool}
+    room_list = [str(r).strip() for r in data.get("rooms", []) if str(r).strip()]
+    busy_map  = data.get("busy", {})
     VALID_SESS = ("morning", "afternoon")
-    VALID_TIET = (1, 2, 3, 4)
+    VALID_TIET = tuple(range(1, MAX_TIET + 1))
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM rooms"))
         conn.execute(text("DELETE FROM room_external_busy"))
-        conn.execute(text("DELETE FROM room_grade_slots"))
+        conn.execute(text("DELETE FROM room_grade_slots"))        # legacy per-grade restrictions no longer exist
         for rn in room_list:
-            cc = 1 if conflict_map.get(rn, True) else 0
-            conn.execute(text("INSERT INTO rooms (name, conflict_check) VALUES (:n, :cc)"), {"n": rn, "cc": cc})
+            conn.execute(text("INSERT INTO rooms (name, conflict_check) VALUES (:n, 1)"), {"n": rn})
             for key in busy_map.get(rn, []):
                 parts = key.split("_", 2)
                 if len(parts) != 3:
@@ -3385,22 +3333,56 @@ def admin_rooms_schedule_save():
                 conn.execute(insert(room_external_busy).values(
                     room_name=rn, day_of_week=dow, session_type=ses, tiet=tiet,
                 ))
-            for key, grades in (grade_map.get(rn) or {}).items():
-                parts = key.split("_", 2)
-                if len(parts) != 3:
-                    continue
-                try:
-                    dow, ses, tiet = int(parts[0]), parts[1], int(parts[2])
-                except ValueError:
-                    continue
-                if dow not in range(2, 8) or ses not in VALID_SESS or tiet not in VALID_TIET:
-                    continue
-                conn.execute(insert(room_grade_slots).values(
-                    room_name=rn, day_of_week=dow, session_type=ses,
-                    tiet=tiet, available_grades=str(grades),
-                ))
     _bump(event_type="schedule")
     return jsonify(ok=True)
+
+
+@app.route("/admin/rooms/busy-set", methods=["POST"])
+@admin_required
+def admin_rooms_busy_set():
+    """Mark single cells of the room schedule busy / free: {"changes": [{room, day, session, tiet, busy}]}.
+    A cell is only ever busy or free. A cell that already hosts a class cannot be made busy (remove the class's room first)."""
+    data = request.get_json(force=True, silent=True) or {}
+    changes = data.get("changes")
+    if not isinstance(changes, list) or not changes:
+        return jsonify(ok=False, error="Không có thay đổi nào.")
+    if len(changes) > 600:
+        return jsonify(ok=False, error="Quá nhiều ô cùng lúc.")
+    applied = {"busy": 0, "free": 0}
+    rejected, touched = [], {}
+    with engine.begin() as conn:
+        room_names = {r.name for r in conn.execute(select(rooms.c.name)).fetchall()}
+        for ch in changes:
+            try:
+                room, dow, ses, tiet, busy = str(ch["room"]), int(ch["day"]), ch["session"], int(ch["tiet"]), bool(ch["busy"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if room not in room_names or dow not in range(2, 8) or ses not in ("morning", "afternoon") or tiet not in range(1, MAX_TIET + 1):
+                continue
+            key = and_(room_external_busy.c.room_name == room, room_external_busy.c.day_of_week == dow,
+                       room_external_busy.c.session_type == ses, room_external_busy.c.tiet == tiet)
+            exists = conn.execute(select(room_external_busy.c.id).where(key)).fetchone() is not None
+            if busy:
+                hosted = conn.execute(select(classes.c.id).where(and_(
+                    classes.c.location == room, classes.c.day_of_week == dow, classes.c.session_type == ses,
+                    classes.c.start_session <= tiet, (classes.c.start_session + classes.c.duration - 1) >= tiet))).fetchone()
+                if hosted:
+                    rejected.append({"room": room, "day": dow, "session": ses, "tiet": tiet, "reason": "phòng đang có lớp"})
+                    continue
+                if not exists:
+                    conn.execute(insert(room_external_busy).values(room_name=room, day_of_week=dow, session_type=ses, tiet=tiet))
+                    applied["busy"] += 1
+                    touched.setdefault(room, [0, 0])[0] += 1
+            elif exists:
+                conn.execute(delete(room_external_busy).where(key))
+                applied["free"] += 1
+                touched.setdefault(room, [0, 0])[1] += 1
+        if touched:
+            detail = "; ".join(f"{r}: +{a} bận, +{b} rảnh" for r, (a, b) in touched.items())
+            _log_admin_action(conn, "room_schedule", "Chỉnh lịch phòng — " + detail[:480])
+    if touched:
+        _bump(event_type="schedule")
+    return jsonify(ok=True, applied=applied, rejected=rejected)
 
 
 @app.route("/admin/rooms/add-manual", methods=["POST"])
@@ -3411,13 +3393,12 @@ def admin_rooms_add_manual():
     if not room_name:
         return jsonify(ok=False, error="Tên phòng không được để trống.")
     busy          = data.get("busy", [])  # [{day_of_week, session_type, tiet}, ...]
-    conflict_check = 1 if data.get("conflict_check", True) else 0
 
     with engine.begin() as conn:
         conn.execute(text(
-            "INSERT INTO rooms (name, conflict_check) VALUES (:n, :cc) "
-            "ON CONFLICT (name) DO UPDATE SET conflict_check=:cc"
-        ), {"n": room_name, "cc": conflict_check})
+            "INSERT INTO rooms (name, conflict_check) VALUES (:n, 1) "
+            "ON CONFLICT (name) DO UPDATE SET conflict_check=1"
+        ), {"n": room_name})
         conn.execute(delete(room_external_busy).where(room_external_busy.c.room_name == room_name))
         for slot in busy:
             try:
@@ -3458,105 +3439,74 @@ def admin_rooms_busy_template():
     thin = Side(style="thin", color="9CA3AF")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-    conflict_fill = PatternFill("solid", fgColor="E0F2FE")
-    grade_fill    = PatternFill("solid", fgColor="EDE9FE")
     busy_fill     = PatternFill("solid", fgColor="FEE2E2")
     legend_fill   = PatternFill("solid", fgColor="F8FAFC")
 
-    # Row 1: merged headers (new column C = Kt xung đột, tiết shifts to D)
+    # Row 1: merged headers (STT | Phòng | Tiết | Buổi Sáng T2-T7 | Buổi Chiều T2-T7)
     ws.merge_cells("A1:A2"); ws["A1"] = "STT"
     ws.merge_cells("B1:B2"); ws["B1"] = "Phòng"
-    ws.merge_cells("C1:C2"); ws["C1"] = "Kt xung đột"
-    ws.merge_cells("D1:D2"); ws["D1"] = "Tiết"
-    ws.merge_cells("E1:J1"); ws["E1"] = "Buổi Sáng"
-    ws.merge_cells("K1:P1"); ws["K1"] = "Buổi Chiều"
+    ws.merge_cells("C1:C2"); ws["C1"] = "Tiết"
+    ws.merge_cells("D1:I1"); ws["D1"] = "Buổi Sáng"
+    ws.merge_cells("J1:O1"); ws["J1"] = "Buổi Chiều"
 
     # Row 2: day headers
     days = ["T2", "T3", "T4", "T5", "T6", "T7"]
     for i, d in enumerate(days):
-        ws.cell(row=2, column=5 + i).value  = d  # morning E-J
-        ws.cell(row=2, column=11 + i).value = d  # afternoon K-P
+        ws.cell(row=2, column=4 + i).value  = d  # morning D-I
+        ws.cell(row=2, column=10 + i).value = d  # afternoon J-O
 
     # Style row 1 + 2 headers
-    for col in range(1, 17):
+    for col in range(1, 16):
         c1 = ws.cell(row=1, column=col)
         c2 = ws.cell(row=2, column=col)
         c1.fill = header_fill; c1.font = bold_white; c1.alignment = center; c1.border = border
         c2.fill = header_fill; c2.font = bold_white; c2.alignment = center; c2.border = border
 
-    # Sample data rows (2 rooms × MAX_TIET tiết)
-    # A101: conflict_check=x (bật), có ví dụ bận + giới hạn khối
-    # A102: conflict_check="" (tắt), ví dụ chỉ K10 rảnh
+    # Sample data rows (2 rooms × MAX_TIET tiết). A cell is either blank (rảnh) or 'x' (bận).
     sample = [
-        ("A101", "x", {
-            (1, 5, "morning"): "x",         # Tiết 1 Sáng T2 → bận
-            (2, 6, "morning"): "10-11",      # Tiết 2 Sáng T3 → chỉ K10-11
-            (3, 7, "morning"): "10",         # Tiết 3 Sáng T4 → chỉ K10
-            (4, 8, "morning"): "11",         # Tiết 4 Sáng T5 → chỉ K11
-        }),
-        ("A102", "", {
-            (1, 12, "afternoon"): "10",      # Tiết 1 Chiều T3 → chỉ K10
-            (2, 13, "afternoon"): "10-11",   # Tiết 2 Chiều T4 → chỉ K10-11
-        }),
+        ("A101", {(1, 4, "morning"): "x", (2, 4, "morning"): "x", (3, 5, "morning"): "x"}),     # T2 sáng tiết 1-2, T3 sáng tiết 3
+        ("A102", {(4, 11, "afternoon"): "x", (5, 11, "afternoon"): "x"}),                       # T3 chiều tiết 4-5
     ]
     row = 3
-    for stt, (room, cc_val, marks) in enumerate(sample, start=1):
+    for stt, (room, marks) in enumerate(sample, start=1):
         first_row = row
         for tiet in range(1, MAX_TIET + 1):
-            ws.cell(row=row, column=4).value = tiet  # col D = Tiết
-            # Style morning cols E-J
-            for col in range(5, 11):
+            ws.cell(row=row, column=3).value = tiet  # col C = Tiết
+            for col in range(4, 10):                 # morning D-I
                 c = ws.cell(row=row, column=col)
                 c.fill = morning_fill; c.alignment = center; c.border = border
-            # Style afternoon cols K-P
-            for col in range(11, 17):
+            for col in range(10, 16):                # afternoon J-O
                 c = ws.cell(row=row, column=col)
                 c.fill = afternoon_fill; c.alignment = center; c.border = border
-            # Apply sample marks
             for (t, col, ses), val in marks.items():
                 if t == tiet:
                     c = ws.cell(row=row, column=col)
                     c.value = val
-                    if val == "x":
-                        c.fill = busy_fill
-                    else:
-                        c.fill = grade_fill
-                    c.font = Font(bold=True, color="374151")
+                    c.fill = busy_fill
+                    c.font = Font(bold=True, color="991B1B")
+            c3 = ws.cell(row=row, column=3); c3.alignment = center; c3.border = border
             row += 1
-        # Merge STT, Phòng, Kt xung đột across the tiết rows
         last_row = row - 1
         ws.merge_cells(f"A{first_row}:A{last_row}")
         ws.merge_cells(f"B{first_row}:B{last_row}")
-        ws.merge_cells(f"C{first_row}:C{last_row}")
         ws[f"A{first_row}"] = stt
         ws[f"B{first_row}"] = room
-        ws[f"C{first_row}"] = cc_val
-        for col in (1, 2, 3):
+        for col in (1, 2):
             c = ws.cell(row=first_row, column=col)
             c.alignment = center; c.border = border
-            if col == 3:
-                c.fill = conflict_fill
-                c.font = Font(bold=True, color="0369A1")
 
-    # Legend rows
+    # Legend
     legend_row = row + 1
-    ws.merge_cells(f"A{legend_row}:P{legend_row}")
+    ws.merge_cells(f"A{legend_row}:O{legend_row}")
     lc = ws[f"A{legend_row}"]
-    lc.value = "Hướng dẫn: Cột 'Kt xung đột': điền 'x' = kiểm tra trùng giờ (1 lớp/giờ), để trống = không kiểm tra (cho phép nhiều lớp cùng phòng)"
+    lc.value = "Hướng dẫn: mỗi phòng có 5 dòng tương ứng tiết 1–5. Ô lịch để trống = phòng rảnh; điền 'x' = phòng bận (không xếp lớp được)."
     lc.fill = legend_fill; lc.font = Font(italic=True, color="475569", size=8)
-
-    legend_row2 = row + 2
-    ws.merge_cells(f"A{legend_row2}:P{legend_row2}")
-    lc2 = ws[f"A{legend_row2}"]
-    lc2.value = "Ô lịch: để trống = rảnh cho cả 3 khối (10-11-12) | 'x' = bận (không xếp được) | '10' hoặc '10-11' hoặc '11-12' = chỉ khối đó rảnh"
-    lc2.fill = legend_fill; lc2.font = Font(italic=True, color="475569", size=8)
 
     # Column widths
     ws.column_dimensions["A"].width = 5
     ws.column_dimensions["B"].width = 12
-    ws.column_dimensions["C"].width = 14
-    ws.column_dimensions["D"].width = 6
-    for col in range(5, 17):
+    ws.column_dimensions["C"].width = 6
+    for col in range(4, 16):
         ws.column_dimensions[get_column_letter(col)].width = 7
 
     ws.row_dimensions[1].height = 22
@@ -3728,7 +3678,6 @@ def api_room_schedule():
             .where(classes.c.location.isnot(None))
         ).fetchall()
         ext_busy_rows = conn.execute(select(room_external_busy)).fetchall()
-        grade_slot_rows = conn.execute(select(room_grade_slots)).fetchall()
     bookings = [
         {
             "room": r.location,
@@ -3755,17 +3704,7 @@ def api_room_schedule():
             "label": "Bận (lịch ngoài)",
             "type": "external",
         })
-    grade_slots = [
-        {
-            "room": r.room_name,
-            "day": r.day_of_week,
-            "session": r.session_type,
-            "tiet": r.tiet,
-            "grades": r.available_grades,  # "10", "11", "10,11"
-        }
-        for r in grade_slot_rows
-    ]
-    return jsonify({"rooms": all_rooms, "bookings": bookings, "grade_slots": grade_slots})
+    return jsonify({"rooms": all_rooms, "bookings": bookings})
 
 
 @app.route("/admin")
@@ -5198,6 +5137,7 @@ def admin_operators_create():
     pw_hash = generate_password_hash(password)
     perm_room_assign     = 1 if request.form.get("perm_room_assign")     else 0
     perm_room_swap       = 1 if request.form.get("perm_room_swap")       else 0
+    perm_room_schedule   = 1 if request.form.get("perm_room_schedule")   else 0
     perm_student_view    = 1 if request.form.get("perm_student_view")    else 0
     # Tải DS / Xoá HS là quyền cấp dưới của "Xem DS học sinh"
     perm_student_export  = 1 if (perm_student_view and request.form.get("perm_student_export")) else 0
@@ -5208,7 +5148,7 @@ def admin_operators_create():
         with engine.begin() as conn:
             conn.execute(insert(operators).values(
                 full_name=full_name, login_code=login_code, password_hash=pw_hash,
-                perm_room_assign=perm_room_assign, perm_room_swap=perm_room_swap,
+                perm_room_assign=perm_room_assign, perm_room_swap=perm_room_swap, perm_room_schedule=perm_room_schedule,
                 perm_student_view=perm_student_view, perm_student_export=perm_student_export,
                 perm_manage_teachers=perm_manage_teachers, perm_manage_students=perm_manage_students,
                 perm_delete_students=perm_delete_students,
@@ -5248,6 +5188,7 @@ def admin_operators_update_perms(op_id):
         conn.execute(update(operators).where(operators.c.id == op_id).values(
             perm_room_assign     = 1 if data.get("perm_room_assign")     else 0,
             perm_room_swap       = 1 if data.get("perm_room_swap")       else 0,
+            perm_room_schedule   = 1 if data.get("perm_room_schedule")   else 0,
             perm_student_view    = 1 if data.get("perm_student_view")    else 0,
             perm_student_export  = 1 if (data.get("perm_student_view") and data.get("perm_student_export")) else 0,
             perm_manage_teachers = 1 if data.get("perm_manage_teachers") else 0,
@@ -5270,7 +5211,6 @@ def admin_room_grid():
             .where(classes.c.location.isnot(None))
         ).fetchall()
         ext_busy_rows = conn.execute(select(room_external_busy)).fetchall()
-        grade_slot_rows = conn.execute(select(room_grade_slots)).fetchall()
     return jsonify(
         rooms=all_rooms,
         bookings=[{
@@ -5289,10 +5229,6 @@ def admin_room_grid():
             "room": r.room_name, "day": r.day_of_week,
             "session": r.session_type, "tiet": r.tiet,
         } for r in ext_busy_rows],
-        grade_slots=[{
-            "room": r.room_name, "day": r.day_of_week,
-            "session": r.session_type, "tiet": r.tiet, "grades": r.available_grades,
-        } for r in grade_slot_rows],
     )
 
 
@@ -5318,6 +5254,8 @@ def admin_room_detail():
                            api_export_url=url_for("admin_room_detail_export"),
                            perm_room_assign=True,
                            perm_room_swap=True,
+                           perm_room_schedule=True,
+                           api_busy_set=url_for("admin_rooms_busy_set"),
                            perm_student_view=True,
                            perm_student_export=True,
                            perm_manage_teachers=False,
@@ -7924,11 +7862,21 @@ def op_room_detail():
                            api_export_url=url_for("op_room_detail_export"),
                            perm_room_assign=_op_has_perm("room_assign"),
                            perm_room_swap=_op_has_perm("room_swap"),
+                           perm_room_schedule=_op_has_perm("room_schedule"),
+                           api_busy_set=url_for("op_rooms_busy_set"),
                            perm_student_view=_op_has_perm("student_view"),
                            perm_student_export=_op_has_perm("student_export"),
                            perm_manage_teachers=_op_has_perm("manage_teachers"),
                            perm_manage_students=_op_has_perm("manage_students"),
                            api_class_page=url_for("op_class_students_page", class_id=0).rsplit("/", 1)[0] + "/")
+
+
+@app.route("/op/rooms/busy-set", methods=["POST"])
+@operator_required
+def op_rooms_busy_set():
+    if not _op_has_perm("room_schedule"):
+        return jsonify(ok=False, error="Không có quyền chỉnh lịch phòng."), 403
+    return admin_rooms_busy_set.__wrapped__()
 
 
 @app.route("/op/room-grid")

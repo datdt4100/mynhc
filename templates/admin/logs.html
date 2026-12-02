@@ -43,6 +43,7 @@
       ("reassign_teacher", "Đổi GV"),
       ("reschedule_class", "Đổi giờ"),
       ("split_attendance", "Học tách tiết"),
+      ("room_schedule", "Lịch phòng"),
       ("assign_room",  "Xếp phòng"),
       ("unassign_room","Gỡ phòng"),
       ("import_excel", "Nhập Excel"),
@@ -121,6 +122,10 @@
               {% elif row.action == "split_attendance" %}
               <span style="background:#EDE9FE;color:#5B21B6;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">
                 <i class="bi bi-scissors me-1"></i>Học tách tiết
+              </span>
+              {% elif row.action == "room_schedule" %}
+              <span style="background:#E0F2FE;color:#075985;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">
+                <i class="bi bi-calendar3 me-1"></i>Lịch phòng
               </span>
               {% elif row.action == "assign_room" %}
               <span style="background:#F0FDF4;color:#14532D;font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:10px;">

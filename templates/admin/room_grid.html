@@ -105,7 +105,19 @@
                 style="border-radius:8px;font-size:.78rem;background:#EFF6FF;color:#1D4ED8;border:1.5px solid #BFDBFE;font-weight:700;">
           <i class="bi bi-moon"></i><span class="ses-btn-label ms-1">Buổi Chiều</span>
         </button>
+        {% if perm_room_schedule %}
+        <button class="btn btn-sm" id="btnEditSched" onclick="toggleSchedEdit()"
+                title="Điều chỉnh lịch phòng: chỉ đổi bận / rảnh từng ô"
+                style="border-radius:8px;font-size:.78rem;background:#F5F3FF;color:#6D28D9;border:1.5px solid #DDD6FE;font-weight:700;">
+          <i class="bi bi-pencil-square" id="btnEditSchedIcon"></i><span class="ses-btn-label ms-1" id="btnEditSchedLabel">Điều chỉnh</span>
+        </button>
+        {% endif %}
       </div>
+    </div>
+    <div id="schedEditBanner" style="display:none;background:#F5F3FF;border-bottom:1.5px solid #DDD6FE;color:#5B21B6;font-size:.78rem;padding:8px 16px;">
+      <i class="bi bi-pencil-square me-1"></i><strong>Đang điều chỉnh lịch phòng.</strong>
+      Bấm hoặc kéo trên các ô để đổi giữa <span style="background:#E5E7EB;border-radius:4px;padding:0 6px;font-weight:700;">Bận</span> và <span style="background:#DCFCE7;border-radius:4px;padding:0 6px;font-weight:700;color:#166534;">Rảnh</span>.
+      Ô đã có lớp được khoá. Thay đổi được lưu ngay. Bấm <strong>Xong</strong> để quay lại xếp phòng.
     </div>
     <div class="rg-scroll">
       <div id="roomGridWrap">
@@ -221,6 +233,7 @@ const _RG_GRADE_ST  = {
 const _RG_TH = 'padding:5px 8px;background:linear-gradient(135deg,#075985,#0EA5E9);color:#fff;font-size:.68rem;font-weight:700;text-align:center;white-space:nowrap;border:1px solid rgba(255,255,255,.15);';
 
 let _gridData    = null;
+let _editMode    = false;     // room schedule adjust mode (busy / free only)
 let _gridSession = 'morning';
 let _regCtx      = null;
 const _API = {
@@ -231,10 +244,12 @@ const _API = {
   assignRoom:         {{ api_assign_room | tojson }},
   classBase:          {{ api_class_base | tojson }},
   classPage:          {{ (api_class_page | default(none)) | tojson }},
+  busySet:            {{ (api_busy_set | default(none)) | tojson }},
 };
 const _PERM = {
   roomAssign:    {{ perm_room_assign | tojson }},
   roomSwap:      {{ perm_room_swap   | tojson }},
+  roomSchedule:  {{ (perm_room_schedule | default(false)) | tojson }},
   studentView:   {{ perm_student_view   | tojson }},
   studentExport: {{ perm_student_export | tojson }},
 };
@@ -266,13 +281,12 @@ function switchGridSession(ses) {
 
 function _renderGridView() {
   if (!_gridData) return;
-  const {rooms, bookings, ext_busy, grade_slots} = _gridData;
+  const {rooms, bookings, ext_busy} = _gridData;
   const ses = _gridSession;
 
   const NT = _RG_TIETS.length;
   const coverMap  = {};     // room_day_tiet -> booking covering that tiết (earliest first)
   const busyTiet  = {};
-  const gradeTiet = {};
 
   bookings.filter(b => b.session === ses).forEach(b => {
     const bEnd = Math.min(b.start + b.duration - 1, NT);
@@ -284,12 +298,8 @@ function _renderGridView() {
   ext_busy.filter(e => e.session === ses).forEach(e => {
     busyTiet[`${e.room}_${e.day}_${e.tiet}`] = true;
   });
-  grade_slots.filter(g => g.session === ses).forEach(g => {
-    gradeTiet[`${g.room}_${g.day}_${g.tiet}`] = g.grades;
-  });
 
   const isBusy = (room, day, tt) => !!busyTiet[`${room}_${day}_${tt}`];
-  const gradeRestr = (room, day, tt) => gradeTiet[`${room}_${day}_${tt}`] || null;
 
   const CH  = 50;
   const RWP = 12;
@@ -312,7 +322,7 @@ function _renderGridView() {
   h += `</tr></thead><tbody>`;
 
   const canAct = _PERM.roomAssign || _PERM.roomSwap;
-  const canClickStudent = _PERM.studentView || _PERM.studentExport;
+  const canClickStudent = (_PERM.studentView || _PERM.studentExport) && !_editMode;
 
   for (const room of rooms) {
     h += `<tr>
@@ -332,20 +342,31 @@ function _renderGridView() {
           const studentClick = canClickStudent ? `onclick="openStudentListModal(${bk.class_id},event)"` : '';
           const hoverEffect  = canClickStudent ? `onmouseenter="this.style.filter='brightness(.94)'" onmouseleave="this.style.filter=''"` : '';
           const cursorStyle  = canClickStudent ? 'cursor:pointer;' : '';
-          const deleteBtn    = _PERM.roomAssign
+          const deleteBtn    = (_PERM.roomAssign && !_editMode)
             ? `<button onclick="deleteGridClass(${bk.class_id},event)" style="position:absolute;top:1px;right:2px;background:none;border:none;cursor:pointer;color:#DC2626;font-size:.66rem;padding:0;line-height:1;" title="Gỡ phòng">✕</button>`
             : '';
-          const tip = `K${bk.grade} · ${bk.subject}${bk.chuyen_de ? ' · CĐ: ' + bk.chuyen_de : ''} · ${bk.teacher} · tiết ${bk.start}${bk.duration > 1 ? '–' + (bk.start + bk.duration - 1) : ''}`;
+          const tip = `K${bk.grade} · ${bk.subject}${bk.chuyen_de ? ' · CĐ: ' + bk.chuyen_de : ''} · ${bk.teacher} · tiết ${bk.start}${bk.duration > 1 ? '–' + (bk.start + bk.duration - 1) : ''}` + (_editMode ? ' · đã có lớp, không chỉnh được' : '');
           const body = span === 1
             ? `<div style="font-size:.6rem;font-weight:800;color:${gs.txt};text-align:center;margin-top:8px;">K${bk.grade}</div>`
             : `<div style="font-size:.58rem;font-weight:800;color:${gs.txt};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">K${bk.grade} · ${_gesc(bk.subject)}${bk.chuyen_de ? ' · CĐ: ' + _gesc(bk.chuyen_de) : ''}</div>
                <div style="font-size:.56rem;color:#374151;line-height:1.3;margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${_gesc(bk.teacher)}</div>`;
           h += `<td colspan="${span}" style="${TD}${sep}vertical-align:top;" title="${_gesc(tip)}">
-            <div style="${IH}background:${gs.bg};border:1.5px solid ${gs.bdr};padding:3px 4px;position:relative;${cursorStyle}transition:filter .12s;"
+            <div style="${IH}background:${gs.bg};border:1.5px solid ${gs.bdr};padding:3px 4px;position:relative;${cursorStyle}transition:filter .12s;${_editMode ? 'opacity:.55;cursor:not-allowed;' : ''}"
                  ${studentClick} ${hoverEffect}>
               ${body}${deleteBtn}
             </div></td>`;
           tt = bEnd + 1;
+          continue;
+        }
+        if (_editMode) {
+          // adjust mode: one cell per tiết, each is only busy or free
+          const busy = isBusy(room, d, tt);
+          h += `<td style="${TD}${sep}" title="${busy ? 'Bận' : 'Rảnh'} · tiết ${tt} — bấm để đổi">
+            <div class="edit-cell" data-room="${_gesc(room)}" data-day="${d}" data-tiet="${tt}" data-busy="${busy ? 1 : 0}"
+                 style="${IH}cursor:pointer;display:flex;align-items:center;justify-content:center;user-select:none;${_editCellStyle(busy)}">
+              <span class="ec-label" style="font-size:.56rem;font-weight:700;">${busy ? 'Bận' : ''}</span>
+            </div></td>`;
+          tt++;
           continue;
         }
         if (isBusy(room, d, tt)) {
@@ -361,23 +382,18 @@ function _renderGridView() {
           continue;
         }
         // free tiết: one narrow cell per tiết
-        const gr = gradeRestr(room, d, tt);
-        const grChip = gr
-          ? `<div style="font-size:.48rem;color:#6D28D9;font-weight:700;background:#EDE9FE;border-radius:3px;padding:0 2px;line-height:1.5;margin-bottom:1px;white-space:nowrap;">K${gr.split(',').join('+')}</div>`
-          : '';
-        const grTip = gr ? ` · chỉ khối ${gr.split(',').join(', ')}` : '';
         if (canAct) {
-          h += `<td style="${TD}${sep}" title="${_PERM.roomAssign ? 'Xếp lớp' : 'Đổi lớp sang phòng này'} · tiết ${tt}${grTip}">
+          h += `<td style="${TD}${sep}" title="${_PERM.roomAssign ? 'Xếp lớp' : 'Đổi lớp sang phòng này'} · tiết ${tt}">
             <div class="grid-slot" data-room="${_gesc(room)}" data-day="${d}" data-session="${ses}" data-start="${tt}"
                  onclick="openRegisterModal(this)"
                  style="${IH}background:#F0FDF4;border:1.5px dashed #86EFAC;cursor:pointer;
                         display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;transition:background .1s;"
                  onmouseenter="this.style.background='#DCFCE7'" onmouseleave="this.style.background='#F0FDF4'">
-              ${grChip}<span style="font-size:.7rem;color:#94A3B8;line-height:1;">${_PERM.roomAssign ? '+' : '⇄'}</span>
+              <span style="font-size:.7rem;color:#94A3B8;line-height:1;">${_PERM.roomAssign ? '+' : '⇄'}</span>
             </div></td>`;
         } else {
-          h += `<td style="${TD}${sep}" title="Trống · tiết ${tt}${grTip}">
-            <div style="${IH}background:#FAFAFA;display:flex;align-items:center;justify-content:center;">${grChip}</div></td>`;
+          h += `<td style="${TD}${sep}" title="Trống · tiết ${tt}">
+            <div style="${IH}background:#FAFAFA;"></div></td>`;
         }
         tt++;
       }
@@ -388,6 +404,68 @@ function _renderGridView() {
   document.getElementById('roomGridWrap').innerHTML = h;
 }
 
+
+/* ───────── Điều chỉnh lịch phòng: chỉ bận / rảnh ───────── */
+function _editCellStyle(busy) {
+  return busy
+    ? 'background:repeating-linear-gradient(45deg,#E5E7EB,#E5E7EB 4px,#F3F4F6 4px,#F3F4F6 8px);border:1.5px solid #9CA3AF;color:#6B7280;'
+    : 'background:#DCFCE7;border:1.5px solid #86EFAC;color:#166534;';
+}
+function toggleSchedEdit() {
+  if (!_PERM.roomSchedule) return;
+  _editMode = !_editMode;
+  document.getElementById('schedEditBanner').style.display = _editMode ? '' : 'none';
+  document.getElementById('btnEditSchedLabel').textContent = _editMode ? 'Xong' : 'Điều chỉnh';
+  document.getElementById('btnEditSchedIcon').className = 'bi ' + (_editMode ? 'bi-check2-circle' : 'bi-pencil-square');
+  const b = document.getElementById('btnEditSched');
+  b.style.background = _editMode ? '#7C3AED' : '#F5F3FF'; b.style.color = _editMode ? '#fff' : '#6D28D9';
+  _renderGridView();
+}
+
+let _egActive = false, _egValue = null;
+const _egPending = new Map();       // "room|day|tiet" -> change
+function _egApply(cell) {
+  const room = cell.dataset.room, day = +cell.dataset.day, tiet = +cell.dataset.tiet, busy = _egValue === 'busy';
+  if ((cell.dataset.busy === '1') === busy) return;
+  cell.dataset.busy = busy ? 1 : 0;
+  cell.style.cssText += _editCellStyle(busy);
+  cell.querySelector('.ec-label').textContent = busy ? 'Bận' : '';
+  cell.parentElement.title = (busy ? 'Bận' : 'Rảnh') + ` · tiết ${tiet} — bấm để đổi`;
+  // keep the local data in sync so a re-render shows the same state
+  _gridData.ext_busy = _gridData.ext_busy.filter(e => !(e.room === room && e.day === day && e.session === _gridSession && e.tiet === tiet));
+  if (busy) _gridData.ext_busy.push({room, day, session: _gridSession, tiet});
+  _egPending.set(`${room}|${day}|${tiet}`, {room, day, session: _gridSession, tiet, busy});
+}
+async function _egFlush() {
+  const changes = [..._egPending.values()]; _egPending.clear();
+  if (!changes.length || !_API.busySet) return;
+  try {
+    const d = await (await fetch(_API.busySet, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ changes }) })).json();
+    if (!d.ok) { showAlert(d.error || 'Không thể lưu lịch phòng.', 'error'); await loadRoomGrid(); return; }
+    if (d.rejected && d.rejected.length) {
+      showAlert(`${d.rejected.length} ô đã có lớp nên không thể đánh dấu bận. Hãy gỡ phòng của lớp trước.`, 'warning');
+      await loadRoomGrid();
+    }
+  } catch { showAlert('Lỗi kết nối, không lưu được lịch phòng.', 'error'); await loadRoomGrid(); }
+}
+(function wireEditGrid() {
+  const wrap = document.getElementById('roomGridWrap');
+  const cellAt = (x, y) => document.elementFromPoint(x, y)?.closest('.edit-cell');
+  wrap.addEventListener('mousedown', e => {
+    if (!_editMode) return; const c = e.target.closest('.edit-cell'); if (!c) return;
+    e.preventDefault(); _egActive = true; _egValue = c.dataset.busy === '1' ? 'free' : 'busy'; _egApply(c);
+  });
+  wrap.addEventListener('mouseover', e => { if (_editMode && _egActive) { const c = e.target.closest('.edit-cell'); if (c) _egApply(c); } });
+  document.addEventListener('mouseup', () => { if (_egActive) { _egActive = false; _egFlush(); } });
+  wrap.addEventListener('touchstart', e => {
+    if (!_editMode) return; const t = e.touches[0], c = cellAt(t.clientX, t.clientY); if (!c) return;
+    _egActive = true; _egValue = c.dataset.busy === '1' ? 'free' : 'busy'; _egApply(c);
+  }, { passive: true });
+  wrap.addEventListener('touchmove', e => {
+    if (!_editMode || !_egActive) return; e.preventDefault(); const t = e.touches[0], c = cellAt(t.clientX, t.clientY); if (c) _egApply(c);
+  }, { passive: false });
+  document.addEventListener('touchend', () => { if (_egActive) { _egActive = false; _egFlush(); } });
+})();
 
 async function loadExistingClasses() {
   const listEl    = document.getElementById('existingList');

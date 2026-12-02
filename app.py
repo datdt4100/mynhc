@@ -37,6 +37,9 @@ from flask_compress import Compress
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
+# The session cookie is never sent on cross-site POSTs (blocks CSRF on every JSON/form endpoint); HTTPS-only outside local SQLite dev.
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SECURE=not os.environ.get("DATABASE_URL", "sqlite").startswith("sqlite"))
 Compress(app)  # gzip HTML/JSON/CSS/JS responses automatically
 
 # ── Concurrency & real-time ──
@@ -261,7 +264,7 @@ operators = Table(
     Column("perm_room_assign",      Integer, nullable=False, server_default="0"),
     Column("perm_room_swap",        Integer, nullable=False, server_default="0"),
     Column("perm_room_schedule",    Integer, nullable=False, server_default="0"),   # edit room busy / free only
-    Column("perm_attendance_view",  Integer, nullable=False, server_default="0"),   # read-only attendance overview
+    Column("perm_attendance_view",  Integer, nullable=False, server_default="0"),   # legacy, merged into perm_attendance_mark
     Column("perm_attendance_mark",  Integer, nullable=False, server_default="0"),   # take / edit attendance per class (within 7 days)
     Column("perm_student_view",     Integer, nullable=False, server_default="0"),
     Column("perm_student_export",   Integer, nullable=False, server_default="0"),
@@ -401,6 +404,13 @@ def init_db():
                 conn.commit()
             except Exception:
                 conn.rollback()
+
+        # Migrate: "xem điểm danh" was merged into "điểm danh lớp học" (one permission)
+        try:
+            conn.execute(text("UPDATE operators SET perm_attendance_mark = 1 WHERE perm_attendance_view = 1 AND COALESCE(perm_attendance_mark, 0) = 0"))
+            conn.commit()
+        except Exception:
+            conn.rollback()
 
         # Migrate: export/delete are sub-permissions of view. Operators that had export
         # without view could already open the list, so grant view to keep their access.
@@ -1666,7 +1676,6 @@ def login_step2():
         session["op_perm_room_assign"]      = bool(op.perm_room_assign)
         session["op_perm_room_swap"]        = bool(op.perm_room_swap)
         session["op_perm_room_schedule"]    = bool(op.perm_room_schedule)
-        session["op_perm_attendance_view"]  = bool(op.perm_attendance_view)
         session["op_perm_attendance_mark"]  = bool(op.perm_attendance_mark)
         session["op_perm_student_view"]     = bool(op.perm_student_view)
         session["op_perm_student_export"]   = bool(op.perm_student_export)
@@ -5184,7 +5193,6 @@ def admin_operators_create():
     perm_room_assign     = 1 if request.form.get("perm_room_assign")     else 0
     perm_room_swap       = 1 if request.form.get("perm_room_swap")       else 0
     perm_room_schedule   = 1 if request.form.get("perm_room_schedule")   else 0
-    perm_attendance_view = 1 if request.form.get("perm_attendance_view") else 0
     perm_attendance_mark = 1 if request.form.get("perm_attendance_mark") else 0
     perm_student_view    = 1 if request.form.get("perm_student_view")    else 0
     # Tải DS / Xoá HS là quyền cấp dưới của "Xem DS học sinh"
@@ -5196,7 +5204,7 @@ def admin_operators_create():
         with engine.begin() as conn:
             conn.execute(insert(operators).values(
                 full_name=full_name, login_code=login_code, password_hash=pw_hash,
-                perm_room_assign=perm_room_assign, perm_room_swap=perm_room_swap, perm_room_schedule=perm_room_schedule, perm_attendance_view=perm_attendance_view, perm_attendance_mark=perm_attendance_mark,
+                perm_room_assign=perm_room_assign, perm_room_swap=perm_room_swap, perm_room_schedule=perm_room_schedule, perm_attendance_mark=perm_attendance_mark,
                 perm_student_view=perm_student_view, perm_student_export=perm_student_export,
                 perm_manage_teachers=perm_manage_teachers, perm_manage_students=perm_manage_students,
                 perm_delete_students=perm_delete_students,
@@ -5237,7 +5245,6 @@ def admin_operators_update_perms(op_id):
             perm_room_assign     = 1 if data.get("perm_room_assign")     else 0,
             perm_room_swap       = 1 if data.get("perm_room_swap")       else 0,
             perm_room_schedule   = 1 if data.get("perm_room_schedule")   else 0,
-            perm_attendance_view = 1 if data.get("perm_attendance_view") else 0,
             perm_attendance_mark = 1 if data.get("perm_attendance_mark") else 0,
             perm_student_view    = 1 if data.get("perm_student_view")    else 0,
             perm_student_export  = 1 if (data.get("perm_student_view") and data.get("perm_student_export")) else 0,
@@ -7924,18 +7931,6 @@ def op_room_detail():
                            api_class_page=url_for("op_class_students_page", class_id=0).rsplit("/", 1)[0] + "/")
 
 
-@app.route("/op/attendance")
-@operator_required
-def op_attendance():
-    """Read-only overview of the attendance results (needs the 'Xem điểm danh' permission)."""
-    if not _op_has_perm("attendance_view"):
-        return "Không có quyền xem điểm danh.", 403
-    sessions_, subjects_all, (d_from, d_to) = _att_admin_sessions(request.args)
-    return render_template("admin/attendance.html", sessions=sessions_, subjects=subjects_all, d_from=d_from.isoformat(), d_to=d_to.isoformat(),
-                           grade=request.args.get("grade", type=int), subject=request.args.get("subject", ""),
-                           teacher=request.args.get("teacher", ""), readonly=True, base="/op/attendance", statuses=ATT_STATUS)
-
-
 @app.route("/op/classes-attendance")
 @operator_required
 def op_classes_attendance():
@@ -7943,14 +7938,6 @@ def op_classes_attendance():
     if not _op_has_perm("attendance_mark"):
         return "Không có quyền điểm danh lớp học.", 403
     return render_template("admin/op_classes_attendance.html")
-
-
-@app.route("/op/attendance/session")
-@operator_required
-def op_attendance_session():
-    if not _op_has_perm("attendance_view"):
-        return jsonify(ok=False, error="Không có quyền xem điểm danh."), 403
-    return admin_attendance_session.__wrapped__()
 
 
 @app.route("/op/rooms/busy-set", methods=["POST"])
@@ -8824,7 +8811,8 @@ def _write_table_sheet(ws, title, headers, rows, widths):
     for c in ws[2]:
         c.fill, c.font, c.alignment, c.border = st["hdr_fill"], st["hdr_font"], st["center"], st["border"]
     for r in rows:
-        ws.append(list(r))
+        # spreadsheet formula injection: text starting with = + - @ would be executed by Excel
+        ws.append(["'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v for v in r])
     for row in ws.iter_rows(min_row=3, max_row=ws.max_row):
         for c in row:
             c.border = st["border"]; c.alignment = st["center"] if c.column == 1 else st["left"]
@@ -9904,15 +9892,13 @@ def _att_can_edit(role, d, today=None):
 
 
 def _att_role():
-    """Role used for the shared attendance API: admin | op_mark | op_view | teacher | None."""
+    """Role used for the shared attendance API: admin | op_mark | teacher | None."""
     if session.get("is_admin"):
         return "admin"
     ut = session.get("user_type")
     if ut == "operator":
         if session.get("op_perm_attendance_mark"):
             return "op_mark"
-        if session.get("op_perm_attendance_view"):
-            return "op_view"
     if ut == "teacher":
         return "teacher"
     return None
@@ -10070,7 +10056,13 @@ def _att_week_bounds(start):
     return today, cur, ws
 
 
+def _att_id_ok(x):
+    return isinstance(x, int) and 0 < x < 2 ** 31
+
+
 def _att_class_for(conn, class_id, role):
+    if not _att_id_ok(class_id):
+        return None
     cls = conn.execute(select(classes).where(classes.c.id == class_id)).fetchone()
     if not cls or (role == "teacher" and cls.teacher_id != session.get("user_id")):
         return None
@@ -10119,9 +10111,21 @@ def _att_class_weeks_payload(conn, cls, role, n=12):
     return {"ok": True, "weeks": weeks, "class_info": {"id": cls.id, "label": _att_class_label(cls), "slot": _att_slot_text(cls)}}
 
 
+def _att_json_body():
+    """JSON body of an attendance write. Rejects non-JSON content types and cross-origin requests (CSRF defence in depth)."""
+    if not request.is_json:
+        return None, (jsonify(ok=False, error="Yêu cầu không hợp lệ."), 415)
+    origin = request.headers.get("Origin")
+    if origin and origin.split("://", 1)[-1] != request.host:
+        return None, (jsonify(ok=False, error="Yêu cầu không hợp lệ."), 403)
+    data = request.get_json(silent=True)
+    return (data if isinstance(data, dict) else {}), None
+
+
 def _att_class_save(class_id, role):
     today = _today_vn()
-    data = request.get_json(force=True, silent=True) or {}
+    data, bad = _att_json_body()
+    if bad: return bad
     d = _att_parse_date(data.get("date"))
     with engine.begin() as conn:
         cls = _att_class_for(conn, class_id, role)
@@ -10138,6 +10142,8 @@ def _att_class_save(class_id, role):
         records = data.get("records")
         if not isinstance(records, list) or not records:
             return jsonify(ok=False, error="Chưa có dữ liệu điểm danh.")
+        if len(records) > 600 or not all(isinstance(x, dict) for x in records):
+            return jsonify(ok=False, error="Dữ liệu điểm danh không hợp lệ."), 400
         actor = "admin" if role == "admin" else f"op:{session.get('operator_id')}"
         saved, changed = _att_save(conn, cls, d, records, actor)
         if changed and role == "admin":
@@ -10368,7 +10374,7 @@ def h_att_class_weeks(class_id):
     with engine.connect() as conn:
         cls = _att_class_for(conn, class_id, role)
         if not cls: return jsonify(ok=False, error="Không tìm thấy lớp."), 404
-        return jsonify(_att_class_weeks_payload(conn, cls, role, request.args.get("n", 12, type=int)))
+        return jsonify(_att_class_weeks_payload(conn, cls, role, min(max(request.args.get("n", 12, type=int), 1), 52)))
 
 
 def h_att_class_save(class_id):
@@ -10380,24 +10386,26 @@ def h_att_class_save(class_id):
 
 def h_att_dash_classes():
     role = _att_role()
-    if role not in ("admin", "op_view", "op_mark"): return _att_deny()
+    if role not in ("admin", "op_mark"): return _att_deny()
     return jsonify(_att_dash_classes(request.args, role))
 
 
 def h_att_dash_students():
     role = _att_role()
-    if role not in ("admin", "op_view", "op_mark"): return _att_deny()
+    if role not in ("admin", "op_mark"): return _att_deny()
     return jsonify(_att_dash_students(request.args))
 
 
 def h_att_student_week(student_id):
-    if _att_role() not in ("admin", "op_view", "op_mark"): return _att_deny()
+    if not _att_id_ok(student_id): return jsonify(ok=False, error="Không tìm thấy học sinh."), 404
+    if _att_role() not in ("admin", "op_mark"): return _att_deny()
     return jsonify(_att_week_payload(student_id, request.args.get("start")))
 
 
 def h_att_student_weeks(student_id):
-    if _att_role() not in ("admin", "op_view", "op_mark"): return _att_deny()
-    return jsonify(_att_weeks_payload(student_id, request.args.get("n", 12, type=int)))
+    if not _att_id_ok(student_id): return jsonify(ok=False, error="Không tìm thấy học sinh."), 404
+    if _att_role() not in ("admin", "op_mark"): return _att_deny()
+    return jsonify(_att_weeks_payload(student_id, min(max(request.args.get("n", 12, type=int), 1), 52)))
 
 
 def _att_register(prefix, deco, routes):
@@ -10466,6 +10474,8 @@ def _att_student_report(conn, student_id, limit=300):
 @app.route("/api/teacher/gvcn/student/<int:student_id>/attendance")
 @teacher_required
 def api_gvcn_student_attendance(student_id):
+    if not _att_id_ok(student_id):
+        return jsonify(ok=False, error="Chỉ xem được học sinh lớp chủ nhiệm."), 403
     with engine.connect() as conn:
         t = conn.execute(select(teachers).where(teachers.c.id == session["user_id"])).fetchone()
         hroom = conn.execute(select(homeroom_classes).where(homeroom_classes.c.gvcn_name == t.full_name)).fetchone() if t else None
@@ -10588,7 +10598,7 @@ def student_attendance_week():
 @app.route("/student/attendance/weeks")
 @student_required
 def student_attendance_weeks():
-    return jsonify(_att_weeks_payload(session["user_id"], request.args.get("n", 12, type=int)))
+    return jsonify(_att_weeks_payload(session["user_id"], min(max(request.args.get("n", 12, type=int), 1), 52)))
 
 
 def _gvcn_homeroom(conn):
@@ -10599,6 +10609,8 @@ def _gvcn_homeroom(conn):
 
 
 def _gvcn_can_view_student(student_id):
+    if not _att_id_ok(student_id):
+        return False
     with engine.connect() as conn:
         _, h = _gvcn_homeroom(conn)
         st = conn.execute(select(students.c.class_name).where(students.c.id == student_id)).fetchone()
@@ -10618,7 +10630,7 @@ def api_gvcn_student_attendance_week(student_id):
 def api_gvcn_student_attendance_weeks(student_id):
     if not _gvcn_can_view_student(student_id):
         return jsonify(ok=False, error="Chỉ xem được học sinh lớp chủ nhiệm."), 403
-    return jsonify(_att_weeks_payload(student_id, request.args.get("n", 12, type=int)))
+    return jsonify(_att_weeks_payload(student_id, min(max(request.args.get("n", 12, type=int), 1), 52)))
 
 
 @app.route("/api/teacher/gvcn/attendance/dashboard")
@@ -10780,10 +10792,15 @@ def admin_attendance_session():
 @app.route("/admin/attendance/session", methods=["POST"])
 @admin_required
 def admin_attendance_session_save():
-    data = request.get_json(force=True, silent=True) or {}
+    data, bad = _att_json_body()
+    if bad: return bad
     d = _att_parse_date(data.get("date"))
     with engine.begin() as conn:
-        cls = conn.execute(select(classes).where(classes.c.id == data.get("class_id"))).fetchone() if data.get("class_id") else None
+        try:
+            cid_ = int(data.get("class_id"))
+        except (TypeError, ValueError):
+            cid_ = 0
+        cls = conn.execute(select(classes).where(classes.c.id == cid_)).fetchone() if cid_ else None
         if not cls or d is None:
             return jsonify(ok=False, error="Thiếu lớp hoặc ngày."), 400
         if d.weekday() + 2 != cls.day_of_week:
@@ -10793,6 +10810,8 @@ def admin_attendance_session_save():
         records = data.get("records")
         if not isinstance(records, list) or not records:
             return jsonify(ok=False, error="Chưa có dữ liệu điểm danh.")
+        if len(records) > 600 or not all(isinstance(x, dict) for x in records):
+            return jsonify(ok=False, error="Dữ liệu điểm danh không hợp lệ."), 400
         saved, changed = _att_save(conn, cls, d, records, "admin")
         if changed:
             _log_admin_action(conn, "attendance_edit", f"Sửa điểm danh {_att_class_label(cls)} ngày {d.isoformat()}: {changed} thay đổi", class_id=cls.id)

@@ -3,7 +3,6 @@
    Vars: op_active ('room'|'teachers'|'students'), op_title, op_icon, op_count (optional), op_right (optional HTML) #}
 {% set _pt = session.get('op_perm_manage_teachers') %}
 {% set _ps = session.get('op_perm_manage_students') %}
-{% set _pa = session.get('op_perm_attendance_view') %}
 {% set _pm = session.get('op_perm_attendance_mark') %}
 {% macro _tab(href, key, icon, label) -%}
 <a href="{{ href }}" class="op-tab {% if op_active == key %}active{% endif %}"><i class="bi {{ icon }} me-1"></i>{{ label }}</a>
@@ -25,7 +24,6 @@
   {% if _pt %}{{ _tab(url_for('op_teachers'), 'teachers', 'bi-person-video3', 'Tài khoản giáo viên') }}{% endif %}
   {% if _ps %}{{ _tab(url_for('op_students'), 'students', 'bi-people', 'Tài khoản học sinh') }}{% endif %}
   {% if _pm %}{{ _tab(url_for('op_classes_attendance'), 'classes', 'bi-mortarboard', 'Quản lý lớp học') }}{% endif %}
-  {% if _pa %}{{ _tab(url_for('op_attendance'), 'attendance', 'bi-clipboard-check', 'Điểm danh') }}{% endif %}
 </div>
 <div class="op-title-row">
   {% if op_back is defined and op_back %}<a href="{{ op_back }}" class="op-back" title="Quay lại"><i class="bi bi-arrow-left"></i></a>{% endif %}

@@ -4,10 +4,10 @@
    Usage: ChuyenCan.mount(element, { weekUrl: '/student/attendance/week', weeksUrl: '/student/attendance/weeks', studentName: '' }) */
 (function () {
   var ST = {
-    P:       {l: 'C · Có đi học đúng giờ',          bg: '#DCFCE7', bd: '#22C55E', c: '#166534', i: 'check-circle-fill'},
-    L:       {l: 'T · Trễ',         bg: '#FEF3C7', bd: '#F59E0B', c: '#92400E', i: 'clock-fill'},
-    E:       {l: 'P · Vắng có phép',    bg: '#DBEAFE', bd: '#3B82F6', c: '#1E40AF', i: 'envelope-check-fill'},
-    A:       {l: 'V · Vắng không phép', bg: '#FEE2E2', bd: '#EF4444', c: '#B91C1C', i: 'x-circle-fill'},
+    P:       {l: 'Có đi học đúng giờ (C)',          bg: '#DCFCE7', bd: '#22C55E', c: '#166534', i: 'check-circle-fill'},
+    L:       {l: 'Trễ (T)',         bg: '#FEF3C7', bd: '#F59E0B', c: '#92400E', i: 'clock-fill'},
+    E:       {l: 'Vắng có phép (P)',    bg: '#DBEAFE', bd: '#3B82F6', c: '#1E40AF', i: 'envelope-check-fill'},
+    A:       {l: 'Vắng không phép (V)', bg: '#FEE2E2', bd: '#EF4444', c: '#B91C1C', i: 'x-circle-fill'},
     pending: {l: 'Chưa điểm danh',  bg: '#F8FAFC', bd: '#CBD5E1', c: '#64748B', i: 'hourglass-split'},
     none:    {l: 'Không có trong danh sách', bg: '#F8FAFC', bd: '#E2E8F0', c: '#94A3B8', i: 'dash-circle'},
     future:  {l: 'Chưa đến',        bg: '#FFFFFF', bd: '#E2E8F0', c: '#CBD5E1', i: 'calendar'}

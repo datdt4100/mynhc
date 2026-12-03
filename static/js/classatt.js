@@ -251,7 +251,7 @@
         var s = d.stats;
         body.innerHTML = '<div class="ca-cards">' + card('Lớp có học sinh', s.classes, '#0F766E', '#F0FDFA', s.future + ' lớp chưa đến buổi') +
           card('Đã điểm danh', s.marked + '/' + s.due, '#166534', '#F0FDF4', s.coverage === null ? '' : s.coverage + '% số buổi đã đến') + card('Chưa điểm danh', s.not_marked, s.not_marked ? '#B45309' : '#64748B', s.not_marked ? '#FFFBEB' : '#F8FAFC', 'buổi đã đến, cần điểm danh') +
-          card('Chuyên cần chung', s.rate === null ? '—' : s.rate + '%', '#0F766E', '#F0FDFA', s.students_present + ' có mặt/muộn') + card('Vắng', s.absent, '#B91C1C', '#FEF2F2', s.E + ' có phép · ' + s.A + ' không phép') + card('T · Trễ', s.L, '#92400E', '#FFFBEB', '') + '</div>' +
+          card('Chuyên cần chung', s.rate === null ? '—' : s.rate + '%', '#0F766E', '#F0FDFA', s.students_present + ' có mặt/muộn') + card('Vắng', s.absent, '#B91C1C', '#FEF2F2', s.E + ' có phép · ' + s.A + ' không phép') + card('Trễ (T)', s.L, '#92400E', '#FFFBEB', '') + '</div>' +
           (d.rows.length ? '<div class="ca-scroll"><table class="ca-tbl"><thead><tr><th>Lớp học</th><th>Giờ học</th><th>Giáo viên</th><th class="c">Sĩ số</th><th>Buổi học</th><th class="c" title="Có đi học đúng giờ">C</th><th class="c" title="Trễ">T</th><th class="c" title="Vắng có phép">P</th><th class="c" title="Vắng không phép">V</th><th class="c">Chuyên cần</th></tr></thead><tbody>' +
           d.rows.map(function (r) {
             var status = r.future ? '<span style="color:#94A3B8">Chưa đến</span>' : r.taken ? '<span class="ca-pill" style="background:#DCFCE7;color:#166534">Đã điểm danh</span>' : '<span class="ca-pill" style="background:#FEF3C7;color:#92400E">Chưa điểm danh</span>';
@@ -292,8 +292,8 @@
         week = d.week_start; setBar(bar, d);
         if (!classesLoaded) { var sel = filt.querySelector('[data-f=class_name]'); d.classes.forEach(function (c) { var op = document.createElement('option'); op.value = c; op.textContent = c; sel.appendChild(op); }); classesLoaded = true; }
         var s = d.stats;
-        var h = '<div class="ca-cards">' + card('Chuyên cần chung', s.rate === null ? '—' : s.rate + '%', '#0F766E', '#F0FDFA', s.students + ' học sinh · ' + s.with_registration + ' có đăng ký lớp') + card('C · Có đi học đúng giờ', s.P, '#166534', '#F0FDF4', 'lượt học') +
-          card('T · Trễ', s.L, '#92400E', '#FFFBEB', s.students_late + ' học sinh') + card('P · Vắng có phép', s.E, '#1E40AF', '#EFF6FF', '') + card('V · Vắng không phép', s.A, '#B91C1C', '#FEF2F2', s.students_absent + ' học sinh có vắng') +
+        var h = '<div class="ca-cards">' + card('Chuyên cần chung', s.rate === null ? '—' : s.rate + '%', '#0F766E', '#F0FDFA', s.students + ' học sinh · ' + s.with_registration + ' có đăng ký lớp') + card('Có đi học đúng giờ (C)', s.P, '#166534', '#F0FDF4', 'lượt học') +
+          card('Trễ (T)', s.L, '#92400E', '#FFFBEB', s.students_late + ' học sinh') + card('Vắng có phép (P)', s.E, '#1E40AF', '#EFF6FF', '') + card('Vắng không phép (V)', s.A, '#B91C1C', '#FEF2F2', s.students_absent + ' học sinh có vắng') +
           card('Chưa điểm danh', s.pending, '#475569', '#F8FAFC', 'lượt học') + '</div>';
         h += '<div class="ca-h"><i class="bi bi-person-x me-1"></i>Học sinh vắng / trễ trong tuần <span style="font-weight:400;color:#94A3B8;font-size:.74rem">(' + d.attention_total + ' học sinh' + (d.attention_total > d.attention.length ? ', hiện ' + d.attention.length + ' em đầu' : '') + ')</span></div>';
         h += d.attention.length ? '<div class="ca-scroll"><table class="ca-tbl"><thead><tr><th>Học sinh</th><th>Lớp</th><th class="c" title="Có đi học đúng giờ">C</th><th class="c" title="Trễ">T</th><th class="c" title="Vắng có phép">P</th><th class="c" title="Vắng không phép">V</th><th class="c">Chuyên cần</th></tr></thead><tbody>' +
@@ -344,11 +344,11 @@
         var s = d.stats, h = '<div style="font-size:.76rem;color:#64748B;margin-bottom:8px">Giai đoạn ' + fdy(d.from) + ' – ' + fdy(d.to) + '</div>';
         if (scope === 'student') {
           h += '<div class="ca-cards">' + card('Học sinh có điểm danh', s.students_marked, '#0F766E', '#F0FDFA') + card('Chuyên cần chung', s.rate === null ? '—' : s.rate + '%', '#166534', '#F0FDF4') +
-            card('Học sinh từng vắng', s.students_absent, '#B91C1C', '#FEF2F2', 'tổng ' + s.absent + ' lượt vắng') + card('Vắng từ 3 buổi', s.students_3plus, s.students_3plus ? '#B91C1C' : '#64748B', s.students_3plus ? '#FEF2F2' : '#F8FAFC') + card('T · Trễ', s.L, '#92400E', '#FFFBEB') + '</div>';
+            card('Học sinh từng vắng', s.students_absent, '#B91C1C', '#FEF2F2', 'tổng ' + s.absent + ' lượt vắng') + card('Vắng từ 3 buổi', s.students_3plus, s.students_3plus ? '#B91C1C' : '#64748B', s.students_3plus ? '#FEF2F2' : '#F8FAFC') + card('Trễ (T)', s.L, '#92400E', '#FFFBEB') + '</div>';
         } else {
           h += '<div class="ca-cards">' + card('Lớp có học sinh', s.classes, '#0F766E', '#F0FDFA') + card('Đã điểm danh', s.marked + '/' + s.due, '#166534', '#F0FDF4', cov(s.coverage) + ' số buổi đã đến') +
             card('Chưa điểm danh', s.not_marked, s.not_marked ? '#B45309' : '#64748B', s.not_marked ? '#FFFBEB' : '#F8FAFC') + card('Chuyên cần chung', s.rate === null ? '—' : s.rate + '%', '#0F766E', '#F0FDFA') +
-            card('Vắng', s.absent, '#B91C1C', '#FEF2F2', s.E + ' có phép · ' + s.A + ' không phép') + card('T · Trễ', s.L, '#92400E', '#FFFBEB') + '</div>';
+            card('Vắng', s.absent, '#B91C1C', '#FEF2F2', s.E + ' có phép · ' + s.A + ' không phép') + card('Trễ (T)', s.L, '#92400E', '#FFFBEB') + '</div>';
         }
         var max = 100;
         h += '<div class="ca-h">Xu hướng theo tuần (chuyên cần %)</div><div class="ca-trend" style="height:110px">' + d.weeks.map(function (w) {

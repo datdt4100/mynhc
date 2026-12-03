@@ -2183,8 +2183,8 @@ async function ccdLoad() {
     var rateBadge = function(r) { return r === null ? '<span class="text-muted">—</span>' : '<span class="badge" style="background:' + (r >= 90 ? '#DCFCE7;color:#166534' : r >= 75 ? '#FEF3C7;color:#92400E' : '#FEE2E2;color:#B91C1C') + ';">' + r + '%</span>'; };
     var h = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">' +
       card('Chuyên cần của lớp', s.rate === null ? '—' : s.rate + '%', '#0F766E', '#F0FDFA', s.students + ' học sinh · ' + s.classes + ' lớp học') +
-      card('C · Có đi học đúng giờ', s.P, '#166534', '#F0FDF4', 'lượt học') + card('T · Trễ', s.L, '#92400E', '#FFFBEB', s.students_late + ' học sinh') +
-      card('P · Vắng có phép', s.E, '#1E40AF', '#EFF6FF', '') + card('V · Vắng không phép', s.A, '#B91C1C', '#FEF2F2', s.students_with_absence + ' học sinh có vắng') +
+      card('Có đi học đúng giờ (C)', s.P, '#166534', '#F0FDF4', 'lượt học') + card('Trễ (T)', s.L, '#92400E', '#FFFBEB', s.students_late + ' học sinh') +
+      card('Vắng có phép (P)', s.E, '#1E40AF', '#EFF6FF', '') + card('Vắng không phép (V)', s.A, '#B91C1C', '#FEF2F2', s.students_with_absence + ' học sinh có vắng') +
       card('Đã điểm danh', s.coverage === null ? '—' : s.coverage + '%', '#475569', '#F8FAFC', s.marked + '/' + s.scheduled + ' lượt học') + '</div>';
     // absent / late detail grouped by date
     h += '<div class="fw-bold mb-2" style="font-size:.88rem;color:#0f766e;"><i class="bi bi-person-x me-1"></i>Học sinh vắng / trễ trong tuần</div>';

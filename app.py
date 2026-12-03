@@ -9852,7 +9852,7 @@ def admin_manage_students_export():
 # Điểm danh từng buổi học
 # ═══════════════════════════════════════════════════════════════════════════
 # Mã lưu trong DB giữ nguyên (P/L/E/A); ký hiệu hiển thị: C=có mặt, T=trễ, P=vắng có phép, V=vắng không phép
-ATT_STATUS = {"P": "C · Có đi học đúng giờ", "L": "T · Trễ", "E": "P · Vắng có phép", "A": "V · Vắng không phép"}
+ATT_STATUS = {"P": "Có đi học đúng giờ (C)", "L": "Trễ (T)", "E": "Vắng có phép (P)", "A": "Vắng không phép (V)"}
 ATT_EDIT_DAYS = 7                  # a supervisor (giám thị) may (re)mark a session for this many days after it took place; admin has no limit
 ATT_WEEKS_BACK = 16                # how many weeks of class dates are offered in the picker
 

@@ -8877,7 +8877,10 @@ def admin_enrollment_students(class_id):
             "enrollment_id": s.enrollment_id,
             "confirm_status": s.confirm_status,
             "confirm_at": s.confirm_at,
-            "note": "Đề xuất bởi GVCN" if s.proposed_by_teacher_id else "",
+            "note": (f"GVCN đăng ký ({_name_fmt(s.proposer_name)})" if s.proposed_by_teacher_id and s.proposer_name
+                      else "GVCN đăng ký" if s.proposed_by_teacher_id
+                      else "Học sinh đăng ký" if s.confirm_status is None
+                      else "Quản trị viên đăng ký"),
             "proposer_name": _name_fmt(s.proposer_name) if s.proposer_name else "",
             "attend_note": _attend_note(cls, s.attend_periods) if cls else "",
             "last_seen_at": s.last_seen_at if hasattr(s, "last_seen_at") else None,

@@ -13,6 +13,28 @@ services:
           name: mynhc-db
           property: connectionString
 
+  # Chạy nền hằng ngày: tải báo cáo "Danh sách nghỉ phép" từ Vietschool rồi ghi
+  # các ngày nghỉ có phép (P) vào điểm danh mynhc — chỉ điền vào buổi học nào
+  # chưa có ai điểm danh, không bao giờ ghi đè điểm danh đã có.
+  # Xem sync/run_sync.py, sync/fetch_nghiphep.py, sync/apply_nghiphep.py.
+  - type: cron
+    name: mynhc-sync-nghiphep
+    runtime: docker
+    dockerfilePath: ./sync/Dockerfile
+    dockerContext: .
+    dockerCommand: python3 sync/run_sync.py
+    schedule: '0 23 * * *'   # 23:00 UTC = 06:00 giờ Việt Nam (UTC+7), hằng ngày
+    plan: 0.5c-512mb
+    envVars:
+      - key: VIETSCHOOL_USER
+        sync: false   # nhập tay trong Render Dashboard, không commit
+      - key: VIETSCHOOL_PASS
+        sync: false   # nhập tay trong Render Dashboard, không commit
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mynhc-db
+          property: connectionString
+
 databases:
   - name: mynhc-db
     databaseName: mynhc

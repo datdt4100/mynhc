@@ -6,3 +6,7 @@ werkzeug>=3.0.0
 gunicorn>=21.2.0
 psycopg2-binary>=2.9.9
 python-docx>=1.1.0
+
+# Chỉ dùng cho sync/fetch_nghiphep.py (Cron Job riêng, xem sync/Dockerfile).
+# Phiên bản dưới đây PHẢI khớp với tag image trong sync/Dockerfile.
+playwright==1.65.3

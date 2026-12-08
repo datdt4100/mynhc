@@ -89,13 +89,40 @@
               Danh sách học sinh
               <span id="classStudentCount" class="badge bg-primary ms-1" style="font-size:.7rem;"></span>
             </span>
-            <a id="exportStudentsBtn" href="#" class="btn btn-sm btn-outline-success" style="font-size:.74rem;border-radius:8px;">
-              <i class="bi bi-file-earmark-excel me-1"></i>Xuất Excel
-            </a>
+            <div class="d-flex gap-1">
+              <button type="button" class="btn btn-sm btn-primary" style="font-size:.74rem;border-radius:8px;" onclick="_openAddStudent()">
+                <i class="bi bi-person-plus me-1"></i>Thêm học sinh
+              </button>
+              <a id="exportStudentsBtn" href="#" class="btn btn-sm btn-outline-success" style="font-size:.74rem;border-radius:8px;">
+                <i class="bi bi-file-earmark-excel me-1"></i>Xuất Excel
+              </a>
+            </div>
           </div>
           <div id="classStudentList">
             <div class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm"></div></div>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Thêm học sinh vào lớp -->
+<div class="modal fade" id="modalAddStudent" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content" style="border-radius:14px;border:none;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#0f766e,#14b8a6);border:none;padding:12px 18px;">
+        <div class="fw-bold text-white" style="font-size:.88rem;">
+          <i class="bi bi-person-plus me-1"></i>Thêm học sinh vào lớp
+        </div>
+        <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:14px 16px;">
+        <input id="asQuery" type="text" class="form-control form-control-sm mb-2"
+               placeholder="Tìm theo họ tên hoặc mã đăng nhập…" oninput="_asSearchDebounced()" autocomplete="off"
+               style="border-radius:8px;">
+        <div id="asResults" style="min-height:60px;">
+          <div class="text-center text-muted py-3" style="font-size:.8rem;">Nhập tối thiểu 2 ký tự để tìm.</div>
         </div>
       </div>
     </div>
@@ -430,21 +457,23 @@ function _renderStudentList(students) {
         <th>Họ và tên</th>
         <th style="width:80px;">Lớp</th>
         <th class="d-none d-md-table-cell">CCCD</th>
+        <th class="d-none d-md-table-cell">Ghi chú</th>
         <th style="width:48px;"></th>
       </tr>
     </thead><tbody>`;
   let prevClass = '';
   students.forEach((s, i) => {
     if (s.class_name !== prevClass) {
-      html += `<tr style="background:#F0F9FF;"><td colspan="5" style="font-size:.72rem;font-weight:700;color:#0369A1;padding:4px 8px;">
-        <i class="bi bi-collection me-1"></i>${s.class_name}</td></tr>`;
+      html += `<tr style="background:#F0F9FF;"><td colspan="6" style="font-size:.72rem;font-weight:700;color:#0369A1;padding:4px 8px;">
+        <i class="bi bi-collection me-1"></i>${_asEsc(s.class_name)}</td></tr>`;
       prevClass = s.class_name;
     }
     html += `<tr id="stuRow_${s.enrollment_id}">
       <td class="text-muted">${i + 1}</td>
-      <td class="fw-semibold">${s.full_name}</td>
-      <td><span class="badge" style="background:#EFF6FF;color:#0369A1;font-size:.68rem;">${s.class_name}</span></td>
-      <td class="d-none d-md-table-cell text-muted" style="font-size:.72rem;">${s.cccd}</td>
+      <td class="fw-semibold">${_asEsc(s.full_name)}</td>
+      <td><span class="badge" style="background:#EFF6FF;color:#0369A1;font-size:.68rem;">${_asEsc(s.class_name)}</span></td>
+      <td class="d-none d-md-table-cell text-muted" style="font-size:.72rem;">${_asEsc(s.cccd)}</td>
+      <td class="d-none d-md-table-cell" style="font-size:.7rem;color:#64748B;">${_asEsc(s.note || '')}</td>
       <td>
         <button class="btn btn-xs" style="border:1.5px solid #EF4444;color:#EF4444;background:transparent;border-radius:6px;padding:1px 6px;font-size:.68rem;"
                 onclick="_removeStudent(${s.enrollment_id}, '${s.full_name.replace(/'/g,"\\'")}')">
@@ -457,18 +486,91 @@ function _renderStudentList(students) {
   document.getElementById('classStudentList').innerHTML = html;
 }
 
-async function _removeStudent(enrollmentId, name) {
-  if (!confirm(`Xoá học sinh ${name} khỏi lớp này?`)) return;
-  const res = await fetch(`/api/admin/enrollment/${enrollmentId}`, {method: 'DELETE'});
-  const d   = await res.json();
-  if (!d.ok) { showAlert(d.error || 'Lỗi xoá', 'error'); return; }
-  const row = document.getElementById('stuRow_' + enrollmentId);
-  if (row) row.remove();
+function _removeStudent(enrollmentId, name) {
+  showConfirm(`Xoá học sinh ${name} khỏi lớp này?`, 'Học sinh sẽ mất đăng ký lớp này.', async () => {
+    const res = await fetch(`/api/admin/enrollment/${enrollmentId}`, {method: 'DELETE'});
+    const d   = await res.json();
+    if (!d.ok) { showAlert(d.error || 'Lỗi xoá', 'error'); return; }
+    const row = document.getElementById('stuRow_' + enrollmentId);
+    if (row) row.remove();
+    const c = _allClasses.find(x => x.id === _currentClassId);
+    if (c && c.enrolled > 0) c.enrolled--;
+    const cnt = document.getElementById('classStudentCount');
+    if (cnt) cnt.textContent = Math.max(0, parseInt(cnt.textContent || 0) - 1);
+    showAlert(`Đã xoá ${name} khỏi lớp.`, 'success');
+  }, {confirmText: 'Xoá', confirmClass: 'btn-danger'});
+}
+
+// ── Thêm học sinh vào lớp (tìm theo họ tên hoặc mã đăng nhập) ──
+let _asTimer = null;
+function _openAddStudent() {
+  document.getElementById('asQuery').value = '';
+  document.getElementById('asResults').innerHTML =
+    '<div class="text-center text-muted py-3" style="font-size:.8rem;">Nhập tối thiểu 2 ký tự để tìm.</div>';
+  new bootstrap.Modal(document.getElementById('modalAddStudent')).show();
+  setTimeout(() => document.getElementById('asQuery').focus(), 300);
+}
+function _asSearchDebounced() {
+  clearTimeout(_asTimer);
+  _asTimer = setTimeout(_asSearch, 250);
+}
+function _asEsc(v) { return String(v ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])); }
+async function _asSearch() {
+  const q = document.getElementById('asQuery').value.trim();
+  const box = document.getElementById('asResults');
+  if (q.length < 2) { box.innerHTML = '<div class="text-center text-muted py-3" style="font-size:.8rem;">Nhập tối thiểu 2 ký tự để tìm.</div>'; return; }
+  box.innerHTML = '<div class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm"></div></div>';
+  let d;
+  try {
+    d = await (await fetch(`/admin/students/search?q=${encodeURIComponent(q)}&class_id=${_currentClassId}`)).json();
+  } catch (e) { box.innerHTML = '<div class="text-danger p-3" style="font-size:.8rem;">Lỗi kết nối.</div>'; return; }
+  if (!d.ok) { box.innerHTML = `<div class="text-danger p-3" style="font-size:.8rem;">${_asEsc(d.error || 'Lỗi tìm kiếm.')}</div>`; return; }
+  if (!d.students.length) { box.innerHTML = '<div class="text-center text-muted py-3" style="font-size:.8rem;">Không tìm thấy học sinh phù hợp.</div>'; return; }
+  let html = `<table class="table table-sm mb-0" style="font-size:.78rem;">
+    <thead style="background:#F8FAFC;"><tr>
+      <th>Họ và tên</th><th style="width:150px;">Mã đăng nhập</th><th style="width:90px;">Lớp</th><th style="width:90px;">Khối</th><th style="width:90px;"></th>
+    </tr></thead><tbody>`;
+  d.students.forEach(s => {
+    html += `<tr id="asRow_${s.id}">
+      <td class="fw-semibold">${_asEsc(s.full_name)}</td>
+      <td class="text-muted">${_asEsc(s.cccd)}</td>
+      <td><span class="badge" style="background:#EFF6FF;color:#0369A1;font-size:.68rem;">${_asEsc(s.class_name)}</span></td>
+      <td>${_asEsc(s.grade)}</td>
+      <td>${s.already
+        ? '<span class="text-muted" style="font-size:.72rem;">Đã có</span>'
+        : `<button class="btn btn-xs btn-success" style="font-size:.7rem;border-radius:6px;padding:2px 8px;" onclick="_asAdd(${s.id})"><i class="bi bi-plus-lg"></i> Thêm</button>`}</td>
+    </tr>`;
+  });
+  html += '</tbody></table>';
+  if (d.truncated) html += '<div class="text-muted text-center py-1" style="font-size:.7rem;">Chỉ hiện 30 kết quả đầu, gõ thêm để thu hẹp tìm kiếm.</div>';
+  box.innerHTML = html;
+}
+async function _asAdd(studentId, allowConflict) {
+  const res = await fetch(`/admin/classes/${_currentClassId}/add-student`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({student_id: studentId, allow_conflict: !!allowConflict})
+  });
+  const d = await res.json();
+  if (!d.ok) {
+    if (!allowConflict && d.error && d.error.startsWith('Trùng lịch')) {
+      showConfirm('Trùng lịch học', d.error + ' Vẫn thêm học sinh vào lớp này?', () => _asAdd(studentId, true),
+        {confirmText: 'Vẫn thêm', confirmClass: 'btn-warning'});
+      return;
+    }
+    showAlert(d.error || 'Lỗi thêm học sinh.', 'error');
+    return;
+  }
+  showAlert('Đã thêm học sinh vào lớp.', 'success');
+  const row = document.getElementById('asRow_' + studentId);
+  if (row) row.querySelector('td:last-child').innerHTML = '<span class="text-muted" style="font-size:.72rem;">Đã có</span>';
   const c = _allClasses.find(x => x.id === _currentClassId);
-  if (c && c.enrolled > 0) c.enrolled--;
-  const cnt = document.getElementById('classStudentCount');
-  if (cnt) cnt.textContent = Math.max(0, parseInt(cnt.textContent || 0) - 1);
-  showAlert(`Đã xoá ${name} khỏi lớp.`, 'success');
+  if (c) c.enrolled = (c.enrolled || 0) + 1;
+  // tải lại danh sách học sinh trong lớp đang xem
+  try {
+    const dd = await (await fetch(`/admin/enrollment/${_currentClassId}/students`)).json();
+    document.getElementById('classStudentCount').textContent = dd.students.length;
+    _renderStudentList(dd.students);
+  } catch (e) {}
 }
 
 document.addEventListener('DOMContentLoaded', _loadClasses);

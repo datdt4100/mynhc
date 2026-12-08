@@ -1,0 +1,11 @@
+.git
+.env
+*.db
+*.db-journal
+__pycache__/
+*.pyc
+*.xlsx
+*.xls
+~$*
+huongdan_images/
+Hướng_dẫn_*.docx

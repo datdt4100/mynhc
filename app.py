@@ -6533,7 +6533,6 @@ def admin_classes_available_for_slot():
                 classes.c.start_session <= start_session,
                 (classes.c.start_session + classes.c.duration - 1) >= start_session,
                 classes.c.location.is_(None),
-                classes.c.is_published  == 1,
             ))
             .order_by(classes.c.grade, teachers.c.subject_group, teachers.c.full_name)
         ).fetchall()

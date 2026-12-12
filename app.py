@@ -8212,6 +8212,8 @@ def _enrollment_page(phase):
 
     # Collect extra_data column names across all published classes
     extra_columns = set()
+    class_subjects = set()
+    class_topics = set()
     for c in published_classes:
         if c.extra_data:
             try:
@@ -8219,6 +8221,11 @@ def _enrollment_page(phase):
                 extra_columns.update(d.keys())
             except Exception:
                 pass
+        subj = c.subject or c.subject_group or ""
+        if subj:
+            class_subjects.add(subj)
+        if c.chuyen_de and c.chuyen_de.strip():
+            class_topics.add(c.chuyen_de.strip())
 
     student_reg_open    = get_setting("student_reg_open",    "0") == "1"
     supplement_reg_open = get_setting("supplement_reg_open", "0") == "1"
@@ -8227,6 +8234,8 @@ def _enrollment_page(phase):
         published_classes=published_classes,
         enrollment_counts=enrollment_counts,
         extra_columns=sorted(extra_columns),
+        class_subjects=sorted(class_subjects),
+        class_topics=sorted(class_topics),
         student_list=student_list_raw,
         enrolled_counts_by_student=enrolled_counts_by_student,
         student_reg_open=student_reg_open,

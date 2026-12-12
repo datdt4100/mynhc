@@ -148,6 +148,14 @@
   .enroll-grade-btn[data-grade="12"] { color: #065F46; border-color: #A7F3D0; background: #ECFDF5; }
   .enroll-grade-btn[data-grade="12"].active { background: #059669; border-color: #059669; color: #fff; }
 
+  /* ── Class list: filter tabs (Khối / Môn / Chuyên đề) ── */
+  .cls-filter-tab {
+    padding: 4px 14px; font-size: .75rem; font-weight: 600; border-radius: 20px;
+    border: 1.5px solid #E2E8F0; background: #F8FAFC; color: #64748B; cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s; white-space: nowrap;
+  }
+  .cls-filter-tab.active { background: #10B981; color: #fff; border-color: #10B981; }
+
   /* ── Student pane: class nav ── */
   .enr-cls-nav {
     width: 84px; min-width: 84px; border-right: 1.5px solid #E2E8F0;
@@ -311,7 +319,34 @@
           <i class="bi bi-arrow-repeat me-1"></i>Cập nhật mỗi 5 giây
         </span>
       </div>
-      <div style="padding:10px 16px; background:#FAFBFC; border-bottom:1.5px solid #E2E8F0; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <div style="padding:10px 16px; background:#FAFBFC; border-bottom:1.5px solid #E2E8F0;">
+        <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="clsGradeTabs">
+          <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Khối</span>
+          <button class="cls-filter-tab active" data-grade="all" onclick="setClsGrade('all', this)">Tất cả</button>
+          {% for g in [10, 11, 12] %}
+          <button class="cls-filter-tab" data-grade="{{ g }}" onclick="setClsGrade('{{ g }}', this)">Khối {{ g }}</button>
+          {% endfor %}
+        </div>
+        {% if class_subjects %}
+        <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="clsSubjectTabs">
+          <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Môn</span>
+          <button class="cls-filter-tab active" data-subject="" onclick="setClsSubject('', this)">Tất cả</button>
+          {% for s in class_subjects %}
+          <button class="cls-filter-tab" data-subject="{{ s }}" onclick="setClsSubject('{{ s|e }}', this)">{{ s }}</button>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if class_topics %}
+        <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="clsTopicTabs">
+          <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Chuyên đề</span>
+          <button class="cls-filter-tab active" data-topic="__all__" onclick="setClsTopic(null, this)">Tất cả</button>
+          <button class="cls-filter-tab" data-topic="" onclick="setClsTopic('', this)">Cơ bản</button>
+          {% for t in class_topics %}
+          <button class="cls-filter-tab" data-topic="{{ t }}" onclick="setClsTopic('{{ t|e }}', this)">{{ t }}</button>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <div class="d-flex align-items-center gap-2 flex-wrap">
         <div class="ms-auto d-flex align-items-center gap-2">
           <div class="search-box-sm">
             <i class="bi bi-search"></i>
@@ -320,6 +355,7 @@
           <a href="{{ url_for('admin_enrollment_export', phase=3 if phase == 3 else None) }}" class="btn btn-sm btn-outline-success fw-semibold d-flex align-items-center gap-1" style="border-radius:8px; font-size:.78rem; white-space:nowrap;">
             <i class="bi bi-file-earmark-excel"></i><span>Xuất Excel</span>
           </a>
+        </div>
         </div>
       </div>
       <div class="table-responsive-admin">
@@ -339,7 +375,8 @@
           </thead>
           <tbody>
             {% for cls in published_classes %}
-            <tr data-search-cls="{{ cls.teacher_name|lower }} {{ (cls.subject or cls.subject_group)|lower }} {{ (cls.chuyen_de or '')|lower }} {{ cls.location|lower if cls.location else '' }}">
+            <tr data-search-cls="{{ cls.teacher_name|lower }} {{ (cls.subject or cls.subject_group)|lower }} {{ (cls.chuyen_de or '')|lower }} {{ cls.location|lower if cls.location else '' }}"
+                data-grade="{{ cls.grade }}" data-subject="{{ (cls.subject or cls.subject_group or '')|e }}" data-topic="{{ (cls.chuyen_de or '').strip()|e }}">
               <td><code style="font-size:.78rem; background:#F1F5F9; padding:2px 6px; border-radius:4px;">#{{ cls.id }}</code></td>
               <td class="fw-semibold" style="white-space:nowrap;">{{ cls.teacher_name | name_fmt }}</td>
               <td>
@@ -1017,17 +1054,44 @@ setInterval(() => {
   if (document.getElementById('pane-students').style.display !== 'none') refreshStudentCounts();
 }, 5000);
 
-/* ── Class list search ── */
+/* ── Class list filters (Khối / Môn / Chuyên đề) + search ── */
+let _clsGrade   = 'all';
+let _clsSubject = '';
+let _clsTopic   = null;   // null = all, '' = Cơ bản (no chuyên đề), else chuyên đề name
+
+function setClsGrade(g, btn) {
+  _clsGrade = g;
+  document.querySelectorAll('#clsGradeTabs .cls-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterClasses();
+}
+function setClsSubject(s, btn) {
+  _clsSubject = s;
+  document.querySelectorAll('#clsSubjectTabs .cls-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterClasses();
+}
+function setClsTopic(t, btn) {
+  _clsTopic = t;
+  document.querySelectorAll('#clsTopicTabs .cls-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterClasses();
+}
+
 function filterClasses() {
   const q = document.getElementById('searchClasses').value.trim().toLowerCase();
   const rows = document.querySelectorAll('#classes-table tbody tr[data-search-cls]');
   let visible = 0;
   rows.forEach(tr => {
-    const match = !q || tr.dataset.searchCls.includes(q);
+    const matchQ      = !q || tr.dataset.searchCls.includes(q);
+    const matchGrade   = _clsGrade === 'all' || tr.dataset.grade === _clsGrade;
+    const matchSubject = !_clsSubject || tr.dataset.subject === _clsSubject;
+    const matchTopic   = _clsTopic === null || (tr.dataset.topic || '') === _clsTopic;
+    const match = matchQ && matchGrade && matchSubject && matchTopic;
     tr.style.display = match ? '' : 'none';
     if (match) visible++;
   });
-  document.getElementById('emptyClasses').style.display = (q && visible === 0) ? 'block' : 'none';
+  document.getElementById('emptyClasses').style.display = (visible === 0) ? 'block' : 'none';
 }
 
 /* ── Count polling every 5s ── */

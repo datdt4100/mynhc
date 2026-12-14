@@ -3934,17 +3934,17 @@ def admin_teachers_import_login_codes():
     header = rows[header_idx]
     idx = {h: i for i, h in enumerate(header) if h}
 
+    # Không lọc theo "Nhóm quyền" — nhãn đó trên Vietschool không đáng tin cậy để biết ai là
+    # giáo viên (ví dụ một giáo viên vẫn có thể bị gắn nhãn "Quản trị"). Việc có khớp được với
+    # giáo viên đã có sẵn trong mynhc hay không (bên dưới, theo tên) mới là điều kiện thật sự.
     entries = []
     for row in rows[header_idx + 1:]:
         if not row or not any(row):
             continue
         login_code = str(row[idx["Tên đăng nhập"]] or "").strip()
         display_name = str(row[idx["Tên hiển thị"]] or "").strip()
-        group = str(row[idx["Nhóm quyền"]] or "").strip() if "Nhóm quyền" in idx else ""
         if not login_code or not display_name:
             continue
-        if group and "giao vien" not in _fold(group):
-            continue  # bỏ qua tài khoản Quản trị / loại khác, chỉ lấy giáo viên
         entries.append((login_code, display_name))
 
     updated, unmatched, unchanged = [], [], 0

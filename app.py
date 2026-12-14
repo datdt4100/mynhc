@@ -104,6 +104,9 @@ metadata = MetaData()
 
 _UNASSIGNED_CCCD = "__unassigned__"   # sentinel for school-assigned classes
 
+DEFAULT_INITIAL_PASSWORD = "Nhc@2627"   # mật khẩu ban đầu cho tài khoản chưa kích hoạt (GV/HS)
+_DEFAULT_PW_HASH = generate_password_hash(DEFAULT_INITIAL_PASSWORD)
+
 # ---------------------------------------------------------------------------
 # Table definitions
 # ---------------------------------------------------------------------------
@@ -120,6 +123,7 @@ teachers = Table(
     Column("is_first_login", Integer, default=1),
     Column("must_change_password", Integer, default=0),
     Column("activated_at", Text, nullable=True),
+    Column("old_login_code", Text, nullable=True),    # mã đăng nhập cũ, giữ lại trước khi chuyển cccd sang CCCD thật
 )
 
 students = Table(
@@ -546,12 +550,26 @@ def init_db():
         except Exception:
             conn.rollback()
         for _tbl, _col in (("enrollments", "attend_periods TEXT"), ("enrollments", "confirm_status TEXT"), ("enrollments", "confirm_at TEXT"),
-                           ("enrollments", "proposed_by_teacher_id INTEGER"), ("student_enroll_log", "note TEXT")):
+                           ("enrollments", "proposed_by_teacher_id INTEGER"), ("student_enroll_log", "note TEXT"),
+                           ("teachers", "old_login_code TEXT")):
             try:
                 conn.execute(text(f"ALTER TABLE {_tbl} ADD COLUMN {_col}"))
                 conn.commit()
             except Exception:
                 conn.rollback()
+        # Set the default initial password for any not-yet-activated account that still has
+        # no password_hash (existing rows from before the single-step login + default password
+        # scheme). New inserts already set this directly; this is just a backfill for old rows.
+        try:
+            conn.execute(text(
+                "UPDATE teachers SET password_hash = :h WHERE is_first_login = 1 AND (password_hash IS NULL OR password_hash = '') AND cccd != :sentinel"
+            ), {"h": _DEFAULT_PW_HASH, "sentinel": _UNASSIGNED_CCCD})
+            conn.execute(text(
+                "UPDATE students SET password_hash = :h WHERE is_first_login = 1 AND (password_hash IS NULL OR password_hash = '')"
+            ), {"h": _DEFAULT_PW_HASH})
+            conn.commit()
+        except Exception:
+            conn.rollback()
         # One enrollment per (student, class): remove accidental duplicates (keep the earliest), then enforce it
         try:
             removed = conn.execute(text(
@@ -1482,207 +1500,156 @@ def login_page():
     return render_template("login.html", maintenance=maintenance)
 
 
+def _login_op_session(op):
+    session.clear()
+    session["user_type"]             = "operator"
+    session["operator_id"]           = op.id
+    session["full_name"]             = op.full_name
+    session["op_perm_room_assign"]      = bool(op.perm_room_assign)
+    session["op_perm_room_swap"]        = bool(op.perm_room_swap)
+    session["op_perm_room_schedule"]    = bool(op.perm_room_schedule)
+    session["op_perm_attendance_mark"]  = bool(op.perm_attendance_mark)
+    session["op_perm_student_view"]     = bool(op.perm_student_view)
+    session["op_perm_student_export"]   = bool(op.perm_student_export)
+    session["op_perm_manage_teachers"]  = bool(op.perm_manage_teachers)
+    session["op_perm_manage_students"]  = bool(op.perm_manage_students)
+    session["op_perm_delete_students"]  = bool(op.perm_delete_students)
+
+
+def _login_teacher_session(teacher):
+    session.clear()
+    session["user_type"] = "teacher"
+    session["user_id"] = teacher.id
+    session["full_name"] = _name_fmt(teacher.full_name)
+    session["gender"] = teacher.gender
+    session["subject_group"] = teacher.subject_group
+
+
+def _login_student_session(student):
+    session.clear()
+    session["user_type"] = "student"
+    session["user_id"] = student.id
+    session["full_name"] = _name_fmt(student.full_name)
+    session["grade"] = student.grade
+
+
 @app.route("/login/step1", methods=["POST"])
 def login_step1():
+    """Xác thực Mã đăng nhập + Mật khẩu. Tài khoản chưa kích hoạt: mật khẩu phải khớp
+    mật khẩu mặc định ban đầu, sau đó chuyển sang bước kích hoạt (login/step2).
+    Tài khoản đã kích hoạt: đăng nhập thẳng."""
     if get_setting("maintenance_mode", "0") == "1":
         return jsonify(ok=False, error="Hệ thống đang bảo trì. Vui lòng quay lại sau.")
     data = request.get_json(force=True)
-    full_name = (data.get("full_name") or "").strip()
     cccd = (data.get("cccd") or "").strip()
+    password = normalize_password(data.get("password") or "")
 
-    if not full_name or not cccd:
+    if not cccd or not password:
         return jsonify(ok=False, error="Vui lòng nhập đầy đủ thông tin.")
 
-    full_name_lower = _norm_name(full_name)
-
     with engine.connect() as conn:
-        # Lookup by CCCD (unique), compare name case-insensitively in Python
-        teacher = conn.execute(
-            select(teachers).where(teachers.c.cccd == cccd)
-        ).fetchone()
-        if teacher and _norm_name(teacher.full_name) == full_name_lower:
-            title = "Cô" if teacher.gender == "Nữ" else "Thầy"
-            return jsonify(
-                ok=True,
-                user_type="teacher",
-                full_name=_name_fmt(teacher.full_name),
-                gender=teacher.gender,
-                title=title,
-                is_first_login=teacher.is_first_login,
-            )
-
-        student = conn.execute(
-            select(students).where(students.c.cccd == cccd)
-        ).fetchone()
-        if student and _norm_name(student.full_name) == full_name_lower:
-            return jsonify(
-                ok=True,
-                user_type="student",
-                full_name=_name_fmt(student.full_name),
-                gender=None,
-                title="Học sinh",
-                is_first_login=student.is_first_login,
-            )
-
-        operator = conn.execute(
+        teacher = conn.execute(select(teachers).where(teachers.c.cccd == cccd)).fetchone()
+        student = None if teacher else conn.execute(select(students).where(students.c.cccd == cccd)).fetchone()
+        operator = None if (teacher or student) else conn.execute(
             select(operators).where(operators.c.login_code == cccd)
         ).fetchone()
-        if operator and _norm_name(operator.full_name) == full_name_lower:
-            return jsonify(
-                ok=True,
-                user_type="operator",
-                full_name=_name_fmt(operator.full_name),
-                gender=None,
-                title="Quản trị lớp học",
-                is_first_login=0,
-            )
 
-    return jsonify(ok=False, error="Không tìm thấy tài khoản phù hợp.")
+    if operator:
+        if not check_password_hash(operator.password_hash, password):
+            return jsonify(ok=False, error="Sai mật khẩu.")
+        _login_op_session(operator)
+        return jsonify(ok=True, redirect=url_for("op_room_detail"))
+
+    user = teacher or student
+    if not user:
+        return jsonify(ok=False, error="Không tìm thấy tài khoản phù hợp.")
+    user_type = "teacher" if teacher else "student"
+
+    if not user.password_hash or not check_password_hash(user.password_hash, password):
+        return jsonify(ok=False, error="Sai mật khẩu.")
+
+    if user.is_first_login:
+        title = ("Cô" if user.gender == "Nữ" else "Thầy") if user_type == "teacher" else "Học sinh"
+        return jsonify(
+            ok=True, needs_activation=True, user_type=user_type, cccd=cccd,
+            full_name=_name_fmt(user.full_name), gender=getattr(user, "gender", None), title=title,
+        )
+
+    if user_type == "teacher":
+        _login_teacher_session(user)
+        must_change = getattr(user, 'must_change_password', 0) or 0
+        if must_change:
+            return jsonify(ok=True, must_change=True, redirect=url_for("change_password_page"))
+        return jsonify(ok=True, redirect=url_for("teacher_dashboard"))
+    else:
+        with engine.begin() as conn:
+            conn.execute(update(students).where(students.c.id == user.id).values(last_seen_at=now_vn()))
+        _login_student_session(user)
+        must_change = getattr(user, 'must_change_password', 0) or 0
+        if must_change:
+            return jsonify(ok=True, must_change=True, redirect=url_for("change_password_page"))
+        return jsonify(ok=True, redirect=url_for("student_dashboard"))
 
 
 @app.route("/login/step2", methods=["POST"])
 def login_step2():
+    """Hoàn tất kích hoạt lần đầu (chỉ gọi sau khi login/step1 trả về needs_activation=true,
+    tức đã xác thực đúng mật khẩu mặc định ban đầu): đặt email + mật khẩu riêng."""
     if get_setting("maintenance_mode", "0") == "1":
         return jsonify(ok=False, error="Hệ thống đang bảo trì. Vui lòng quay lại sau.")
     data = request.get_json(force=True)
-    full_name = (data.get("full_name") or "").strip()
     cccd = (data.get("cccd") or "").strip()
     user_type = data.get("user_type")
     password = normalize_password(data.get("password") or "")
     email = (data.get("email") or "").strip()
 
-    full_name_lower = _norm_name(full_name)
-
     if user_type == "teacher":
         with engine.connect() as conn:
-            teacher = conn.execute(
-                select(teachers).where(teachers.c.cccd == cccd)
-            ).fetchone()
-        if teacher and _norm_name(teacher.full_name) != full_name_lower:
-            teacher = None
-
+            teacher = conn.execute(select(teachers).where(teachers.c.cccd == cccd)).fetchone()
         if not teacher:
             return jsonify(ok=False, error="Không tìm thấy giáo viên.")
-
-        if teacher.is_first_login:
-            # First login: set email + password
-            if not email:
-                return jsonify(ok=False, error="Vui lòng nhập email.")
-            ok, err = validate_password(password)
-            if not ok:
-                return jsonify(ok=False, error=err)
-            pw_hash = generate_password_hash(password)
-            with engine.connect() as conn:
-                conn.execute(
-                    update(teachers).where(teachers.c.id == teacher.id).values(
-                        email=email,
-                        password_hash=pw_hash,
-                        is_first_login=0,
-                        must_change_password=0,
-                        activated_at=now_vn(),
-                    )
+        if not teacher.is_first_login:
+            return jsonify(ok=False, error="Tài khoản đã được kích hoạt. Vui lòng đăng nhập lại.")
+        if not email:
+            return jsonify(ok=False, error="Vui lòng nhập email.")
+        ok, err = validate_password(password)
+        if not ok:
+            return jsonify(ok=False, error=err)
+        pw_hash = generate_password_hash(password)
+        with engine.begin() as conn:
+            conn.execute(
+                update(teachers).where(teachers.c.id == teacher.id).values(
+                    email=email, password_hash=pw_hash, is_first_login=0,
+                    must_change_password=0, activated_at=now_vn(),
                 )
-                conn.commit()
-        else:
-            if not teacher.password_hash:
-                return jsonify(ok=False, error="Tài khoản chưa được thiết lập mật khẩu.")
-            if not check_password_hash(teacher.password_hash, password):
-                return jsonify(ok=False, error="Sai mật khẩu.")
-
-        session.clear()
-        session["user_type"] = "teacher"
-        session["user_id"] = teacher.id
-        session["full_name"] = _name_fmt(teacher.full_name)
-        session["gender"] = teacher.gender
-        session["subject_group"] = teacher.subject_group
-
-        must_change = getattr(teacher, 'must_change_password', 0) or 0
-        if must_change and not teacher.is_first_login:
-            return jsonify(ok=True, must_change=True, redirect=url_for("change_password_page"))
+            )
+        _login_teacher_session(teacher)
         return jsonify(ok=True, redirect=url_for("teacher_dashboard"))
 
     elif user_type == "student":
         with engine.connect() as conn:
-            student = conn.execute(
-                select(students).where(students.c.cccd == cccd)
-            ).fetchone()
-        if student and _norm_name(student.full_name) != full_name_lower:
-            student = None
-
+            student = conn.execute(select(students).where(students.c.cccd == cccd)).fetchone()
         if not student:
             return jsonify(ok=False, error="Không tìm thấy học sinh.")
-
-        if student.is_first_login:
-            # First login: set email + password
-            if not email:
-                return jsonify(ok=False, error="Vui lòng nhập email.")
-            if "@" not in email:
-                return jsonify(ok=False, error="Email không hợp lệ.")
-            ok, err = validate_password(password)
-            if not ok:
-                return jsonify(ok=False, error=err)
-            pw_hash = generate_password_hash(password)
-            with engine.begin() as conn:
-                conn.execute(
-                    update(students).where(students.c.id == student.id).values(
-                        email=email,
-                        password_hash=pw_hash,
-                        is_first_login=0,
-                        must_change_password=0,
-                        activated_at=now_vn(),
-                        last_seen_at=now_vn(),
-                    )
-                )
-        else:
-            if not student.password_hash:
-                return jsonify(ok=False, error="Tài khoản chưa được thiết lập mật khẩu.")
-            if not check_password_hash(student.password_hash, password):
-                return jsonify(ok=False, error="Sai mật khẩu.")
-
         if not student.is_first_login:
-            with engine.begin() as conn:
-                conn.execute(
-                    update(students).where(students.c.id == student.id).values(
-                        last_seen_at=now_vn()
-                    )
+            return jsonify(ok=False, error="Tài khoản đã được kích hoạt. Vui lòng đăng nhập lại.")
+        if not email:
+            return jsonify(ok=False, error="Vui lòng nhập email.")
+        if "@" not in email:
+            return jsonify(ok=False, error="Email không hợp lệ.")
+        ok, err = validate_password(password)
+        if not ok:
+            return jsonify(ok=False, error=err)
+        pw_hash = generate_password_hash(password)
+        with engine.begin() as conn:
+            conn.execute(
+                update(students).where(students.c.id == student.id).values(
+                    email=email, password_hash=pw_hash, is_first_login=0,
+                    must_change_password=0, activated_at=now_vn(), last_seen_at=now_vn(),
                 )
-
-        session.clear()
-        session["user_type"] = "student"
-        session["user_id"] = student.id
-        session["full_name"] = _name_fmt(student.full_name)
-        session["grade"] = student.grade
-
-        must_change = getattr(student, 'must_change_password', 0) or 0
-        if must_change and not student.is_first_login:
-            return jsonify(ok=True, must_change=True, redirect=url_for("change_password_page"))
+            )
+        _login_student_session(student)
         return jsonify(ok=True, redirect=url_for("student_dashboard"))
-
-    elif user_type == "operator":
-        with engine.connect() as conn:
-            op = conn.execute(
-                select(operators).where(operators.c.login_code == cccd)
-            ).fetchone()
-        if op and _norm_name(op.full_name) != full_name_lower:
-            op = None
-        if not op:
-            return jsonify(ok=False, error="Không tìm thấy tài khoản.")
-        if not check_password_hash(op.password_hash, password):
-            return jsonify(ok=False, error="Sai mật khẩu.")
-        session.clear()
-        session["user_type"]             = "operator"
-        session["operator_id"]           = op.id
-        session["full_name"]             = op.full_name
-        session["op_perm_room_assign"]      = bool(op.perm_room_assign)
-        session["op_perm_room_swap"]        = bool(op.perm_room_swap)
-        session["op_perm_room_schedule"]    = bool(op.perm_room_schedule)
-        session["op_perm_attendance_mark"]  = bool(op.perm_attendance_mark)
-        session["op_perm_student_view"]     = bool(op.perm_student_view)
-        session["op_perm_student_export"]   = bool(op.perm_student_export)
-        session["op_perm_manage_teachers"]  = bool(op.perm_manage_teachers)
-        session["op_perm_manage_students"]  = bool(op.perm_manage_students)
-        session["op_perm_delete_students"]  = bool(op.perm_delete_students)
-        return jsonify(ok=True, redirect=url_for("op_room_detail"))
 
     return jsonify(ok=False, error="Loại tài khoản không hợp lệ.")
 
@@ -3927,7 +3894,7 @@ def admin_teachers_upload():
                         gender=gender,
                         subject_group=subject_group,
                         email=None,
-                        password_hash=None,
+                        password_hash=_DEFAULT_PW_HASH,
                         is_first_login=1,
                     )
                 )
@@ -3936,6 +3903,79 @@ def admin_teachers_upload():
 
     flash(f"Đã nhập {count} giáo viên.", "success")
     return redirect(url_for("admin_index"))
+
+
+@app.route("/admin/teachers/import-login-codes", methods=["POST"])
+@admin_required
+def admin_teachers_import_login_codes():
+    """Cập nhật Mã đăng nhập (cột cccd) của giáo viên từ file "Danh sách tài khoản người
+    dùng" xuất ra từ Vietschool — dùng cột "Tên đăng nhập" làm mã đăng nhập mới, khớp
+    giáo viên theo họ tên (cột "Tên hiển thị"). Mã đăng nhập cũ được giữ lại trong
+    old_login_code (chỉ ghi lần đầu, không bao giờ xóa/ghi đè dữ liệu cũ)."""
+    file = request.files.get("file")
+    if not file:
+        return jsonify(ok=False, error="Chưa chọn file.")
+
+    try:
+        wb = openpyxl.load_workbook(file, data_only=True)
+    except Exception:
+        return jsonify(ok=False, error="Không đọc được file Excel.")
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+
+    header_idx = None
+    for i, row in enumerate(rows):
+        if row and "Tên đăng nhập" in row and "Tên hiển thị" in row:
+            header_idx = i
+            break
+    if header_idx is None:
+        return jsonify(ok=False, error="Không tìm thấy dòng tiêu đề (cần có cột 'Tên đăng nhập' và 'Tên hiển thị').")
+
+    header = rows[header_idx]
+    idx = {h: i for i, h in enumerate(header) if h}
+
+    entries = []
+    for row in rows[header_idx + 1:]:
+        if not row or not any(row):
+            continue
+        login_code = str(row[idx["Tên đăng nhập"]] or "").strip()
+        display_name = str(row[idx["Tên hiển thị"]] or "").strip()
+        group = str(row[idx["Nhóm quyền"]] or "").strip() if "Nhóm quyền" in idx else ""
+        if not login_code or not display_name:
+            continue
+        if group and "giao vien" not in _fold(group):
+            continue  # bỏ qua tài khoản Quản trị / loại khác, chỉ lấy giáo viên
+        entries.append((login_code, display_name))
+
+    updated, unmatched, unchanged = [], [], 0
+    with engine.begin() as conn:
+        db_rows = conn.execute(select(teachers.c.id, teachers.c.full_name, teachers.c.cccd, teachers.c.old_login_code)).fetchall()
+        by_name = {}
+        for r in db_rows:
+            by_name.setdefault(_fold(r.full_name), []).append(r)
+
+        for login_code, display_name in entries:
+            cands = by_name.get(_fold(display_name), [])
+            if not cands:
+                unmatched.append(f"{display_name} — không tìm thấy giáo viên")
+                continue
+            if len(cands) > 1:
+                unmatched.append(f"{display_name} — trùng tên với {len(cands)} giáo viên")
+                continue
+            t = cands[0]
+            if t.cccd == login_code:
+                unchanged += 1
+                continue
+            try:
+                conn.execute(update(teachers).where(teachers.c.id == t.id).values(
+                    cccd=login_code,
+                    old_login_code=t.old_login_code or t.cccd,
+                ))
+                updated.append(display_name)
+            except Exception:
+                unmatched.append(f"{display_name} — mã đăng nhập '{login_code}' đã dùng cho tài khoản khác")
+
+    return jsonify(ok=True, total=len(entries), updated=len(updated), unchanged=unchanged, unmatched=unmatched)
 
 
 @app.route("/admin/teachers/template")
@@ -4025,7 +4065,7 @@ def admin_teachers_add():
                     gender=gender,
                     subject_group=subject_group,
                     email=None,
-                    password_hash=None,
+                    password_hash=_DEFAULT_PW_HASH,
                     is_first_login=1,
                 )
             )
@@ -4199,6 +4239,7 @@ def admin_students_upload():
                         gender=gender,
                         dob=dob,
                         email=email,
+                        password_hash=_DEFAULT_PW_HASH,
                     )
                 )
             count += 1
@@ -4263,6 +4304,7 @@ def admin_students_add():
                     cccd=cccd,
                     class_name=class_name,
                     grade=grade,
+                    password_hash=_DEFAULT_PW_HASH,
                 )
             )
             flash("Đã thêm học sinh.", "success")
@@ -5226,6 +5268,17 @@ def admin_operators_reset_pw(op_id):
             password_hash=generate_password_hash(password)
         ))
     return jsonify(ok=True)
+
+
+@app.route("/admin/operators/<int:op_id>/update-name", methods=["POST"])
+@admin_required
+def admin_operators_update_name(op_id):
+    full_name = (request.form.get("full_name") or "").strip()
+    if not full_name:
+        return jsonify(ok=False, error="Họ và tên không được để trống.")
+    with engine.begin() as conn:
+        conn.execute(update(operators).where(operators.c.id == op_id).values(full_name=full_name))
+    return jsonify(ok=True, full_name=full_name)
 
 
 @app.route("/admin/operators/<int:op_id>", methods=["DELETE"])
@@ -10797,14 +10850,16 @@ def _att_admin_sessions(args, limit=600):
                                   .group_by(attendance.c.class_id, attendance.c.session_date, attendance.c.status)).fetchall():
                 counts.setdefault((r.class_id, r.session_date), {})[r.status] = r.n
         subjects_all = sorted({x.subject for x in conn.execute(select(classes.c.subject).distinct()).fetchall() if x.subject}, key=_fold)
+        topics_all = sorted({x.chuyen_de.strip() for x in conn.execute(select(classes.c.chuyen_de).distinct()).fetchall() if x.chuyen_de and x.chuyen_de.strip()}, key=_fold)
     out = []
     for r in rows:
         c = counts.get((r.class_id, r.session_date), {})
         out.append({"class_id": r.class_id, "date": r.session_date, "label": _att_class_label(r), "slot": _att_slot_text(r),
                     "location": r.location or "", "teacher": _name_fmt(r.teacher_name) if r.teacher_name else "—",
+                    "grade": r.grade, "subject": r.subject or "", "chuyen_de": (r.chuyen_de or "").strip(),
                     "P": c.get("P", 0), "L": c.get("L", 0), "E": c.get("E", 0), "A": c.get("A", 0),
                     "total": sum(c.values()), "marked_by": _att_actor_label(r.marked_by), "updated_at": (r.updated_at or "")[:16]})
-    return out, subjects_all, (d_from, d_to)
+    return out, subjects_all, topics_all, (d_from, d_to)
 
 
 @app.route("/admin/attendance/summary/data")
@@ -10817,8 +10872,9 @@ def admin_attendance_summary_data():
 @app.route("/admin/attendance")
 @admin_required
 def admin_attendance():
-    sessions_, subjects_all, (d_from, d_to) = _att_admin_sessions(request.args)
-    return render_template("admin/attendance.html", sessions=sessions_, subjects=subjects_all, d_from=d_from.isoformat(), d_to=d_to.isoformat(),
+    sessions_, subjects_all, topics_all, (d_from, d_to) = _att_admin_sessions(request.args)
+    return render_template("admin/attendance.html", sessions=sessions_, subjects=subjects_all, topics=topics_all,
+                           d_from=d_from.isoformat(), d_to=d_to.isoformat(),
                            grade=request.args.get("grade", type=int), subject=request.args.get("subject", ""),
                            teacher=request.args.get("teacher", ""), readonly=False, base="/admin/attendance",
                            statuses=ATT_STATUS)
@@ -10872,13 +10928,14 @@ def admin_attendance_session_save():
 @admin_required
 def admin_attendance_export():
     """Excel: 'Tổng hợp theo buổi' + 'Chi tiết học sinh' for the filtered sessions."""
-    sessions_, _, (d_from, d_to) = _att_admin_sessions(request.args, limit=2000)
+    sessions_, _, _, (d_from, d_to) = _att_admin_sessions(request.args, limit=2000)
     wb = openpyxl.Workbook(); wb.remove(wb.active)
-    headers = ["STT", "Ngày", "Lớp học", "Giờ học", "Phòng", "Giáo viên", "Sĩ số", "C (Có đi học đúng giờ)", "T (Trễ)", "P (Vắng có phép)", "V (Vắng không phép)", "Người điểm danh", "Cập nhật"]
-    rows = [[i, x["date"], x["label"], x["slot"], x["location"], x["teacher"], x["total"], x["P"], x["L"], x["E"], x["A"], x["marked_by"], x["updated_at"]]
+    headers = ["STT", "Ngày", "Khối", "Lớp", "Chuyên đề", "Giờ học", "Phòng", "Giáo viên", "Sĩ số", "C (Có đi học đúng giờ)", "T (Trễ)", "P (Vắng có phép)", "V (Vắng không phép)", "Người điểm danh", "Cập nhật"]
+    rows = [[i, x["date"], x["grade"], x["subject"], x["chuyen_de"] or "Cơ bản", x["slot"], x["location"], x["teacher"], x["total"],
+             x["P"], x["L"], x["E"], x["A"], x["marked_by"], x["updated_at"]]
             for i, x in enumerate(sessions_, 1)]
     _write_table_sheet(wb.create_sheet("Tổng hợp theo buổi"), f"Điểm danh từ {d_from.isoformat()} đến {d_to.isoformat()} ({len(sessions_)} buổi)",
-                       headers, rows, [6, 12, 36, 24, 20, 24, 8, 9, 9, 13, 15, 22, 17])
+                       headers, rows, [6, 12, 8, 20, 20, 24, 20, 24, 8, 9, 9, 13, 15, 22, 17])
     det_rows = []
     if sessions_:
         keys = {(x["class_id"], x["date"]): x for x in sessions_}

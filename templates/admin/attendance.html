@@ -3,6 +3,14 @@
 {% if readonly %}{% block hero %}{% endblock %}{% block head %}{% include "admin/_op_list_css.html" %}{% endblock %}{% endif %}
 
 {% block content %}
+<style>
+  .att-filter-tab {
+    padding: 4px 14px; font-size: .75rem; font-weight: 600; border-radius: 20px;
+    border: 1.5px solid #E2E8F0; background: #F8FAFC; color: #64748B; cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s; white-space: nowrap;
+  }
+  .att-filter-tab.active { background: #0D9488; color: #fff; border-color: #0D9488; }
+</style>
 {% if readonly %}
   {% set op_active = 'attendance' %}{% set op_title = 'Điểm danh các buổi học' %}{% set op_icon = 'bi-clipboard-check' %}{% set op_count = sessions | length %}
   {% include "admin/_op_nav.html" %}
@@ -20,7 +28,7 @@
       <div style="font-size:.75rem;color:#64748B;margin-top:1px;">Các buổi học đã được giám thị điểm danh · bấm <i class="bi bi-eye"></i> để xem hoặc sửa</div>
     </div>
     <a class="btn btn-sm btn-success fw-semibold ms-auto" style="border-radius:8px;font-size:.78rem;"
-       href="{{ base }}/export?from={{ d_from }}&to={{ d_to }}&grade={{ grade or '' }}&subject={{ subject }}&teacher={{ teacher }}">
+       href="{{ base }}/export?from={{ d_from }}&to={{ d_to }}">
       <i class="bi bi-file-earmark-excel me-1"></i>Xuất Excel</a>
     <span style="background:#F0FDFA;border:1.5px solid #99F6E4;color:#0F766E;font-size:.75rem;font-weight:700;padding:4px 12px;border-radius:20px;">{{ sessions | length }} buổi</span>
   </div>
@@ -30,21 +38,48 @@
     {% macro fg(label) %}<div class="d-flex flex-column" style="gap:3px;"><label style="font-size:.66rem;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:.03em;margin:0;">{{ label }}</label>{{ caller() }}</div>{% endmacro %}
     {% call fg('Từ ngày') %}<input type="date" name="from" value="{{ d_from }}" class="form-control form-control-sm">{% endcall %}
     {% call fg('Đến ngày') %}<input type="date" name="to" value="{{ d_to }}" class="form-control form-control-sm">{% endcall %}
-    {% call fg('Khối') %}
-    <select name="grade" class="form-select form-select-sm"><option value="">Tất cả</option>{% for g in (10,11,12) %}<option value="{{ g }}" {{ 'selected' if grade == g }}>Khối {{ g }}</option>{% endfor %}</select>
-    {% endcall %}
-    {% call fg('Môn học') %}
-    <select name="subject" class="form-select form-select-sm" style="max-width:170px;"><option value="">Tất cả</option>{% for s in subjects %}<option value="{{ s }}" {{ 'selected' if subject == s }}>{{ s }}</option>{% endfor %}</select>
-    {% endcall %}
-    {% call fg('Giáo viên') %}<input type="search" name="teacher" value="{{ teacher }}" placeholder="Tên giáo viên…" class="form-control form-control-sm" style="width:170px;">{% endcall %}
     <button class="btn btn-sm btn-primary" type="submit"><i class="bi bi-funnel me-1"></i>Lọc</button>
     <a class="btn btn-sm btn-outline-secondary" href="{{ base }}">Mặc định (30 ngày)</a>
   </form>
 
+  <div style="background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px;padding:12px 16px;margin-bottom:14px;">
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="attGradeTabs">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Khối</span>
+      <button class="att-filter-tab active" data-grade="all" onclick="setAttGrade('all', this)">Tất cả</button>
+      {% for g in (10, 11, 12) %}
+      <button class="att-filter-tab" data-grade="{{ g }}" onclick="setAttGrade('{{ g }}', this)">Khối {{ g }}</button>
+      {% endfor %}
+    </div>
+    {% if subjects %}
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="attSubjectTabs">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Môn</span>
+      <button class="att-filter-tab active" data-subject="" onclick="setAttSubject('', this)">Tất cả</button>
+      {% for s in subjects %}
+      <button class="att-filter-tab" data-subject="{{ s }}" onclick="setAttSubject('{{ s|e }}', this)">{{ s }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if topics %}
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="attTopicTabs">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Chuyên đề</span>
+      <button class="att-filter-tab active" data-topic="__all__" onclick="setAttTopic(null, this)">Tất cả</button>
+      <button class="att-filter-tab" data-topic="" onclick="setAttTopic('', this)">Cơ bản</button>
+      {% for t in topics %}
+      <button class="att-filter-tab" data-topic="{{ t }}" onclick="setAttTopic('{{ t|e }}', this)">{{ t }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:72px;">Giáo viên</span>
+      <input type="search" id="attTeacherSearch" value="{{ teacher }}" placeholder="Tìm tên giáo viên…" oninput="filterAttSessions()"
+             class="form-control form-control-sm" style="width:200px;">
+    </div>
+  </div>
+
   <div style="background:#fff;border:1.5px solid #E2E8F0;border-radius:12px;overflow:hidden;">
     {% if sessions %}
     <div style="overflow-x:auto;">
-      <table style="width:100%;border-collapse:collapse;font-size:.82rem;">
+      <table style="width:100%;border-collapse:collapse;font-size:.82rem;" id="attTable">
         <thead>
           <tr style="background:#F8FAFC;border-bottom:2px solid #E2E8F0;text-align:left;">
             {% for h in ["Ngày","Lớp học","Giờ học","Giáo viên","Sĩ số","C","T","P","V","Điểm danh bởi",""] %}
@@ -54,7 +89,8 @@
         </thead>
         <tbody>
           {% for s in sessions %}
-          <tr style="border-bottom:1px solid #F1F5F9;" onmouseenter="this.style.background='#F8FAFC'" onmouseleave="this.style.background=''">
+          <tr style="border-bottom:1px solid #F1F5F9;" onmouseenter="this.style.background='#F8FAFC'" onmouseleave="this.style.background=''"
+              data-grade="{{ s.grade }}" data-subject="{{ s.subject|e }}" data-topic="{{ s.chuyen_de|e }}" data-teacher="{{ s.teacher|lower|e }}">
             <td style="padding:8px 10px;white-space:nowrap;font-weight:600;">{{ s.date[8:10] }}/{{ s.date[5:7] }}/{{ s.date[:4] }}</td>
             <td style="padding:8px 10px;">{{ s.label }}</td>
             <td style="padding:8px 10px;white-space:nowrap;color:#475569;">{{ s.slot }}</td>
@@ -73,6 +109,8 @@
           {% endfor %}
         </tbody>
       </table>
+      <div id="attEmpty" style="display:none;padding:48px 0;text-align:center;color:#94A3B8;"><i class="bi bi-search" style="font-size:2rem;display:block;margin-bottom:10px;"></i>
+        <div style="font-size:.85rem;font-weight:600;">Không tìm thấy buổi điểm danh phù hợp</div></div>
     </div>
     {% else %}
     <div style="padding:48px 0;text-align:center;color:#94A3B8;"><i class="bi bi-clipboard-x" style="font-size:2rem;display:block;margin-bottom:10px;"></i>
@@ -108,6 +146,46 @@ const _ST = {{ statuses | tojson }};
 const _STC = {P:['#DCFCE7','#166534'], L:['#FEF3C7','#92400E'], E:['#DBEAFE','#1E40AF'], A:['#FEE2E2','#B91C1C']};
 const _esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 let _cur = null;
+
+/* ── Khối / Môn / Chuyên đề / Giáo viên filters (instant, client-side) ── */
+let _attGrade   = 'all';
+let _attSubject = '';
+let _attTopic   = null;   // null = all, '' = Cơ bản (no chuyên đề), else chuyên đề name
+
+function setAttGrade(g, btn) {
+  _attGrade = g;
+  document.querySelectorAll('#attGradeTabs .att-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterAttSessions();
+}
+function setAttSubject(s, btn) {
+  _attSubject = s;
+  document.querySelectorAll('#attSubjectTabs .att-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterAttSessions();
+}
+function setAttTopic(t, btn) {
+  _attTopic = t;
+  document.querySelectorAll('#attTopicTabs .att-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterAttSessions();
+}
+function filterAttSessions() {
+  const q = (document.getElementById('attTeacherSearch')?.value || '').trim().toLowerCase();
+  const rows = document.querySelectorAll('#attTable tbody tr[data-grade]');
+  let visible = 0;
+  rows.forEach(tr => {
+    const matchGrade   = _attGrade === 'all' || tr.dataset.grade === _attGrade;
+    const matchSubject = !_attSubject || tr.dataset.subject === _attSubject;
+    const matchTopic   = _attTopic === null || (tr.dataset.topic || '') === _attTopic;
+    const matchTeacher = !q || (tr.dataset.teacher || '').includes(q);
+    const match = matchGrade && matchSubject && matchTopic && matchTeacher;
+    tr.style.display = match ? '' : 'none';
+    if (match) visible++;
+  });
+  const empty = document.getElementById('attEmpty');
+  if (empty) empty.style.display = (visible === 0) ? 'block' : 'none';
+}
 
 async function openSession(classId, date) {
   _cur = {classId, date};
@@ -160,5 +238,7 @@ async function saveSession() {
     setTimeout(() => location.reload(), 700);
   } catch { showAlert('Lỗi kết nối.', 'error'); btn.disabled = false; }
 }
+
+filterAttSessions();
 </script>
 {% endblock %}

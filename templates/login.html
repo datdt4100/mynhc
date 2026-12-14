@@ -140,24 +140,8 @@
         </div>
 
         <form id="step1-form" novalidate autocomplete="off">
-          <!-- Full name -->
-          <div class="mb-3">
-            <label class="form-label fw-semibold" for="full_name" style="font-size:.88rem; color:#475569;">
-              <i class="bi bi-person me-1"></i>Họ và tên
-            </label>
-            <input
-              type="text"
-              id="full_name"
-              name="full_name"
-              class="custom-input"
-              placeholder="Nguyễn Văn A"
-              required
-              autocomplete="name"
-            >
-          </div>
-
           <!-- Mã đăng nhập -->
-          <div class="mb-4">
+          <div class="mb-3">
             <label class="form-label fw-semibold" for="cccd" style="font-size:.88rem; color:#475569;">
               <i class="bi bi-credit-card me-1"></i>Mã đăng nhập
             </label>
@@ -168,14 +152,36 @@
               class="custom-input"
               placeholder="Nhập mã đăng nhập"
               required
-              autocomplete="off"
+              autocomplete="username"
             >
-            <div class="field-hint">Nhập mã đăng nhập của bạn</div>
+          </div>
+
+          <!-- Password -->
+          <div class="mb-4">
+            <label class="form-label fw-semibold" for="step1-password" style="font-size:.88rem; color:#475569;">
+              <i class="bi bi-key me-1"></i>Mật khẩu
+            </label>
+            <div class="pw-wrap">
+              <input
+                type="password"
+                id="step1-password"
+                name="password"
+                class="custom-input"
+                placeholder="Nhập mật khẩu"
+                required
+                autocomplete="current-password"
+                style="padding-right: 44px;"
+              >
+              <button type="button" class="pw-toggle" data-target="step1-password" aria-label="Hiện/ẩn mật khẩu">
+                <i class="bi bi-eye"></i>
+              </button>
+            </div>
+            <div class="field-hint">Tài khoản chưa kích hoạt dùng mật khẩu mặc định ban đầu.</div>
           </div>
 
           <button type="submit" class="btn btn-primary-custom w-100 d-flex align-items-center justify-content-center gap-2" id="step1-btn">
             <span class="btn-spinner" id="step1-spinner"></span>
-            <span class="btn-text">Tiếp theo <i class="bi bi-arrow-right ms-1"></i></span>
+            <span class="btn-text">Đăng nhập <i class="bi bi-box-arrow-in-right ms-1"></i></span>
           </button>
         </form>
       </div>
@@ -188,14 +194,14 @@
     <div class="form-card">
       <div class="form-card-header d-flex align-items-center gap-2">
         <i class="bi bi-shield-lock-fill" style="font-size:1.2rem; opacity:.9;"></i>
-        <span id="step2-header-text">Xác thực danh tính</span>
+        <span>Thiết lập tài khoản</span>
       </div>
       <div class="form-card-body">
 
         <!-- Greeting -->
         <div class="greeting-badge">
           <i class="bi bi-hand-wave"></i>
-          <span>Xin chào, <span id="greeting-name" class="fw-bold"></span>!</span>
+          <span>Xin chào, <span id="greeting-name" class="fw-bold"></span>! Đây là lần đăng nhập đầu tiên — hãy thiết lập email và mật khẩu riêng.</span>
         </div>
 
         <!-- Step-2 error -->
@@ -206,8 +212,8 @@
 
         <form id="step2-form" novalidate autocomplete="off">
 
-          <!-- Email (teacher first login only) -->
-          <div class="mb-3" id="field-email" style="display:none;">
+          <!-- Email -->
+          <div class="mb-3" id="field-email">
             <label class="form-label fw-semibold" for="email" style="font-size:.88rem; color:#475569;">
               <i class="bi bi-envelope me-1"></i>Email
             </label>
@@ -217,15 +223,16 @@
               name="email"
               class="custom-input"
               placeholder="giaovien@nhc.edu.vn"
+              required
               autocomplete="email"
             >
             <div class="field-hint">Email dùng để khôi phục mật khẩu nếu cần</div>
           </div>
 
-          <!-- Password (all cases) -->
+          <!-- New password -->
           <div class="mb-3" id="field-password">
             <label class="form-label fw-semibold" for="password" style="font-size:.88rem; color:#475569;">
-              <i class="bi bi-key me-1"></i><span id="password-label">Mật khẩu</span>
+              <i class="bi bi-key me-1"></i>Tạo mật khẩu
             </label>
             <div class="pw-wrap">
               <input
@@ -233,15 +240,16 @@
                 id="password"
                 name="password"
                 class="custom-input"
-                placeholder="Nhập mật khẩu"
-                autocomplete="current-password"
+                placeholder="Nhập mật khẩu mới"
+                required
+                autocomplete="new-password"
                 style="padding-right: 44px;"
               >
               <button type="button" class="pw-toggle" data-target="password" aria-label="Hiện/ẩn mật khẩu">
                 <i class="bi bi-eye"></i>
               </button>
             </div>
-            <div id="pw-rules" class="pw-checklist-box" style="display:none;">
+            <div id="pw-rules" class="pw-checklist-box">
               <div class="pw-chk" id="chk-len">  <i class="bi bi-circle"></i><span>Ít nhất 8 ký tự</span></div>
               <div class="pw-chk" id="chk-upper"><i class="bi bi-circle"></i><span>Chữ hoa (A–Z)</span></div>
               <div class="pw-chk" id="chk-lower"><i class="bi bi-circle"></i><span>Chữ thường (a–z)</span></div>
@@ -250,8 +258,8 @@
             </div>
           </div>
 
-          <!-- Confirm password (first login only) -->
-          <div class="mb-4" id="field-confirm-password" style="display:none;">
+          <!-- Confirm password -->
+          <div class="mb-4" id="field-confirm-password">
             <label class="form-label fw-semibold" for="confirm_password" style="font-size:.88rem; color:#475569;">
               <i class="bi bi-key-fill me-1"></i>Xác nhận mật khẩu
             </label>
@@ -262,6 +270,7 @@
                 name="confirm_password"
                 class="custom-input"
                 placeholder="Nhập lại mật khẩu"
+                required
                 autocomplete="new-password"
                 style="padding-right: 44px;"
               >
@@ -279,15 +288,8 @@
             </button>
             <button type="submit" class="btn btn-primary-custom flex-grow-1 d-flex align-items-center justify-content-center gap-2" id="step2-btn">
               <span class="btn-spinner" id="step2-spinner"></span>
-              <span class="btn-text">Đăng nhập <i class="bi bi-box-arrow-in-right ms-1"></i></span>
+              <span class="btn-text">Hoàn tất <i class="bi bi-check2-circle ms-1"></i></span>
             </button>
-          </div>
-
-          <!-- Forgot password link (shown only for returning users) -->
-          <div id="forgot-pw-link" class="text-center mt-3" style="display:none !important;">
-            <a href="{{ url_for('forgot_password') }}" class="text-decoration-none" style="font-size:.84rem; color:#0EA5E9;">
-              <i class="bi bi-key me-1"></i>Quên mật khẩu?
-            </a>
           </div>
 
         </form>
@@ -307,7 +309,6 @@
 
   /* ── State ─────────────────────────────────────────── */
   let _cccd      = '';
-  let _firstLogin = false;
   let _role      = '';   /* 'teacher' | 'student' */
 
   /* ── DOM refs ────────────────────────────────────────── */
@@ -326,14 +327,10 @@
   const err2Msg  = document.getElementById('step2-error-msg');
 
   const greetEl   = document.getElementById('greeting-name');
-  const hdrText   = document.getElementById('step2-header-text');
-  const pwLabel   = document.getElementById('password-label');
   const pwField   = document.getElementById('password');
   const cfField   = document.getElementById('confirm_password');
   const cfHint    = document.getElementById('confirm-hint');
 
-  const fieldEmail   = document.getElementById('field-email');
-  const fieldConfirm = document.getElementById('field-confirm-password');
   const emailInput   = document.getElementById('email');
 
   /* ── Helpers ─────────────────────────────────────────── */
@@ -371,20 +368,18 @@
     });
   });
 
-  /* ── STEP 1: submit ──────────────────────────────────── */
+  /* ── STEP 1: Mã đăng nhập + Mật khẩu ─────────────────── */
   form1.addEventListener('submit', async (e) => {
     e.preventDefault();
     clearError(err1Wrap);
 
-    const full_name = document.getElementById('full_name').value.trim();
-    const cccd      = document.getElementById('cccd').value.trim();
+    const cccd     = document.getElementById('cccd').value.trim();
+    const password = document.getElementById('step1-password').value;
 
-    /* Client-side validation */
-    let valid = true;
-    markInvalid(document.getElementById('full_name'), !full_name);
-    markInvalid(document.getElementById('cccd'), !cccd || cccd.length < 1);
-    if (!full_name || !cccd || cccd.length < 1) {
-      showError(err1Wrap, err1Msg, 'Vui lòng nhập đầy đủ họ tên và mã đăng nhập.');
+    markInvalid(document.getElementById('cccd'), !cccd);
+    markInvalid(document.getElementById('step1-password'), !password);
+    if (!cccd || !password) {
+      showError(err1Wrap, err1Msg, 'Vui lòng nhập đầy đủ mã đăng nhập và mật khẩu.');
       return;
     }
 
@@ -394,80 +389,40 @@
       const res  = await fetch('/login/step1', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ full_name, cccd }),
+        body: JSON.stringify({ cccd, password }),
       });
       const data = await res.json();
 
       if (!res.ok || !data.ok) {
-        showError(err1Wrap, err1Msg, data.error || 'Không tìm thấy thông tin. Vui lòng kiểm tra lại.');
-        markInvalid(document.getElementById('full_name'), true);
+        showError(err1Wrap, err1Msg, data.error || 'Sai mã đăng nhập hoặc mật khẩu.');
         markInvalid(document.getElementById('cccd'), true);
+        markInvalid(document.getElementById('step1-password'), true);
         return;
       }
 
-      /* Store state */
-      _cccd       = cccd;
-      _firstLogin = !!data.is_first_login;
-      _role       = data.user_type || 'student';  /* 'teacher' | 'student' */
+      if (!data.needs_activation) {
+        /* Đã kích hoạt — đăng nhập thẳng (có thể cần đổi mật khẩu bắt buộc) */
+        window.location.href = data.redirect || '/';
+        return;
+      }
 
-      /* Build greeting */
+      /* Lần đầu đăng nhập: chuyển sang bước thiết lập email + mật khẩu riêng */
+      _cccd = cccd;
+      _role = data.user_type || 'student';
+
       const title = data.title || (_role === 'teacher' ? 'Thầy/Cô' : 'Học sinh');
-      const _rawName = (data.full_name || full_name);
+      const _rawName = (data.full_name || '');
       const _fmtName = _rawName.toLowerCase().replace(/(^|\s)(\S)/g, (_, sp, ch) => sp + ch.toUpperCase());
       greetEl.textContent = title + ' ' + _fmtName;
 
-      /* Configure step-2 fields */
-      const pwRules = document.getElementById('pw-rules');
-      if (_firstLogin && _role === 'teacher') {
-        /* Teacher first login: email + new password + confirm */
-        hdrText.textContent = 'Thiết lập tài khoản';
-        fieldEmail.style.display   = '';
-        fieldConfirm.style.display = '';
-        emailInput.required        = true;
-        cfField.required           = true;
-        pwLabel.textContent        = 'Tạo mật khẩu';
-        pwField.placeholder        = 'Nhập mật khẩu mới';
-        pwField.setAttribute('autocomplete', 'new-password');
-        cfHint.textContent = 'Mật khẩu phải trùng khớp';
-        if (pwRules) pwRules.style.display = 'flex';
-      } else if (_firstLogin && _role === 'student') {
-        /* Student first login: email + new password + confirm */
-        hdrText.textContent = 'Thiết lập tài khoản';
-        fieldEmail.style.display   = '';
-        fieldConfirm.style.display = '';
-        emailInput.required        = true;
-        cfField.required           = true;
-        pwLabel.textContent        = 'Tạo mật khẩu';
-        pwField.placeholder        = 'Nhập mật khẩu mới';
-        pwField.setAttribute('autocomplete', 'new-password');
-        cfHint.textContent = 'Mật khẩu phải trùng khớp';
-        if (pwRules) pwRules.style.display = 'flex';
-      } else {
-        /* Returning user (teacher or student): only password */
-        hdrText.textContent = 'Xác thực danh tính';
-        fieldEmail.style.display   = 'none';
-        fieldConfirm.style.display = 'none';
-        emailInput.required        = false;
-        cfField.required           = false;
-        pwLabel.textContent        = 'Mật khẩu';
-        pwField.placeholder        = 'Nhập mật khẩu';
-        pwField.setAttribute('autocomplete', 'current-password');
-        if (pwRules) pwRules.style.display = 'none';
-        // Show forgot password link for returning users
-        const forgotLink = document.getElementById('forgot-pw-link');
-        if (forgotLink) forgotLink.style.setProperty('display', 'block', 'important');
-      }
-
-      /* Reset step-2 inputs */
       form2.reset();
       markInvalid(pwField, false);
       markInvalid(cfField, false);
       clearError(err2Wrap);
 
-      /* Transition */
       sec1.style.display = 'none';
       sec2.style.display = '';
-      pwField.focus();
+      emailInput.focus();
 
     } catch (err) {
       showError(err1Wrap, err1Msg, 'Lỗi kết nối. Vui lòng thử lại sau.');
@@ -476,38 +431,28 @@
     }
   });
 
-  /* ── STEP 2: submit ──────────────────────────────────── */
+  /* ── STEP 2: hoàn tất kích hoạt (email + mật khẩu mới) ── */
   form2.addEventListener('submit', async (e) => {
     e.preventDefault();
     clearError(err2Wrap);
 
-    const password        = pwField.value;
+    const password         = pwField.value;
     const confirm_password = cfField.value;
+    const emailVal          = emailInput.value.trim();
 
-    /* Validate */
     let ok = true;
+    if (!emailVal || !emailVal.includes('@')) { markInvalid(emailInput, true); ok = false; }
+    else                                        markInvalid(emailInput, false);
     if (!password) { markInvalid(pwField, true); ok = false; }
     else            markInvalid(pwField, false);
-
-    if (_firstLogin) {
-      if (!confirm_password) {
-        markInvalid(cfField, true); ok = false;
-      } else if (password !== confirm_password) {
-        markInvalid(cfField, true);
-        showError(err2Wrap, err2Msg, 'Mật khẩu xác nhận không khớp. Vui lòng nhập lại.');
-        return;
-      } else {
-        markInvalid(cfField, false);
-      }
-    }
-
-    if (_firstLogin && (_role === 'teacher' || _role === 'student') && emailInput.required) {
-      const emailVal = emailInput.value.trim();
-      if (!emailVal || !emailVal.includes('@')) {
-        markInvalid(emailInput, true); ok = false;
-      } else {
-        markInvalid(emailInput, false);
-      }
+    if (!confirm_password) {
+      markInvalid(cfField, true); ok = false;
+    } else if (password !== confirm_password) {
+      markInvalid(cfField, true);
+      showError(err2Wrap, err2Msg, 'Mật khẩu xác nhận không khớp. Vui lòng nhập lại.');
+      return;
+    } else {
+      markInvalid(cfField, false);
     }
 
     if (!ok) {
@@ -515,12 +460,7 @@
       return;
     }
 
-    /* Build payload */
-    const full_name = document.getElementById('full_name').value.trim();
-    const payload = { full_name, cccd: _cccd, user_type: _role, password };
-    if (_firstLogin && (_role === 'teacher' || _role === 'student')) {
-      payload.email = emailInput.value.trim();
-    }
+    const payload = { cccd: _cccd, user_type: _role, password, email: emailVal };
 
     setLoading(btn2, sp2, true);
 
@@ -533,12 +473,10 @@
       const data = await res.json();
 
       if (!res.ok || !data.ok) {
-        showError(err2Wrap, err2Msg, data.error || 'Đăng nhập thất bại. Vui lòng thử lại.');
-        markInvalid(pwField, true);
+        showError(err2Wrap, err2Msg, data.error || 'Không thiết lập được tài khoản. Vui lòng thử lại.');
         return;
       }
 
-      /* Redirect on success (may be forced change-password) */
       window.location.href = data.redirect || '/';
 
     } catch (err) {
@@ -553,9 +491,7 @@
     sec2.style.display = 'none';
     sec1.style.display = '';
     clearError(err1Wrap);
-    document.getElementById('full_name').focus();
-    const forgotLink = document.getElementById('forgot-pw-link');
-    if (forgotLink) forgotLink.style.setProperty('display', 'none', 'important');
+    document.getElementById('cccd').focus();
   });
 
   /* ── Strip disallowed chars & live password checklist ── */
@@ -585,7 +521,7 @@
       const moved = before.length - after.length;
       pwField.setSelectionRange(Math.max(0, s - moved), Math.max(0, s - moved));
     }
-    if (_firstLogin) updatePwChecklist(pwField.value);
+    updatePwChecklist(pwField.value);
   });
   cfField.addEventListener('input', () => {
     const s = cfField.selectionStart;

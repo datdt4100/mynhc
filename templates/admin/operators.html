@@ -83,7 +83,7 @@
         <tbody>
           {% for op in operators %}
           <tr id="op-row-{{ op.id }}">
-            <td class="ps-3 py-2 fw-semibold" style="color:#0c4a6e;">{{ op.full_name }}</td>
+            <td class="ps-3 py-2 fw-semibold" style="color:#0c4a6e;" id="op-name-{{ op.id }}">{{ op.full_name }}</td>
             <td class="py-2">
               <code style="background:#EDE9FE;color:#6D28D9;padding:2px 8px;border-radius:5px;">{{ op.login_code }}</code>
             </td>
@@ -128,6 +128,10 @@
                       data-op-perms='{{ {'perm_room_assign': op.perm_room_assign, 'perm_room_swap': op.perm_room_swap, 'perm_room_schedule': op.perm_room_schedule, 'perm_attendance_mark': op.perm_attendance_mark, 'perm_student_view': op.perm_student_view, 'perm_student_export': op.perm_student_export, 'perm_manage_teachers': op.perm_manage_teachers, 'perm_manage_students': op.perm_manage_students, 'perm_delete_students': op.perm_delete_students} | tojson }}'
                       class="btn btn-sm" style="font-size:.72rem;padding:2px 8px;border-radius:6px;background:#F5F3FF;color:#7C3AED;border:1px solid #DDD6FE;">
                 <i class="bi bi-shield-check me-1"></i>Quyền
+              </button>
+              <button onclick="openUpdateName({{ op.id }}, '{{ op.full_name | e }}')"
+                      class="btn btn-sm ms-1" style="font-size:.72rem;padding:2px 8px;border-radius:6px;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;">
+                <i class="bi bi-pencil-square me-1"></i>Cập nhật thông tin
               </button>
               <button onclick="openResetPw({{ op.id }}, '{{ op.full_name | e }}')"
                       class="btn btn-sm ms-1" style="font-size:.72rem;padding:2px 8px;border-radius:6px;background:#EFF6FF;color:#0369A1;border:1px solid #BAE6FD;">
@@ -295,6 +299,32 @@
   </div>
 </div>
 
+<!-- Modal cập nhật thông tin -->
+<div class="modal fade" id="modalUpdateName" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered" style="max-width:380px;">
+    <div class="modal-content" style="border-radius:16px;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#047857,#10B981);border:none;">
+        <h5 class="modal-title text-white fw-bold" style="font-size:.9rem;">
+          <i class="bi bi-pencil-square me-2"></i>Cập nhật thông tin
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-4">
+        <label class="form-label fw-semibold" style="font-size:.82rem;">Họ và tên</label>
+        <input type="text" id="unName" class="form-control form-control-sm"
+               placeholder="Họ và tên" style="border-radius:8px;">
+        <div id="unError" class="text-danger mt-2 d-none" style="font-size:.8rem;"></div>
+      </div>
+      <div class="modal-footer border-top py-2">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Hủy</button>
+        <button type="button" class="btn btn-sm btn-primary fw-bold" onclick="submitUpdateName()">
+          <i class="bi bi-check2 me-1"></i>Cập nhật
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Modal phân quyền -->
 <div class="modal fade" id="modalEditPerms" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered" style="max-width:440px;">
@@ -347,6 +377,34 @@ async function submitResetPw() {
   if (data.ok) {
     bootstrap.Modal.getInstance(document.getElementById('modalResetPw')).hide();
     showAlert('Đã cập nhật mật khẩu.', 'success');
+  } else {
+    errEl.textContent = data.error || 'Lỗi.';
+    errEl.classList.remove('d-none');
+  }
+}
+
+let _unOpId = null;
+
+function openUpdateName(id, name) {
+  _unOpId = id;
+  document.getElementById('unName').value = name;
+  document.getElementById('unError').classList.add('d-none');
+  new bootstrap.Modal(document.getElementById('modalUpdateName')).show();
+}
+
+async function submitUpdateName() {
+  const name = document.getElementById('unName').value.trim();
+  const errEl = document.getElementById('unError');
+  if (!name) { errEl.textContent = 'Vui lòng nhập họ và tên.'; errEl.classList.remove('d-none'); return; }
+  const fd = new FormData();
+  fd.append('full_name', name);
+  const res = await fetch(`/admin/operators/${_unOpId}/update-name`, { method: 'POST', body: fd });
+  const data = await res.json();
+  if (data.ok) {
+    bootstrap.Modal.getInstance(document.getElementById('modalUpdateName')).hide();
+    const cell = document.getElementById(`op-name-${_unOpId}`);
+    if (cell) cell.textContent = data.full_name;
+    showAlert('Đã cập nhật thông tin.', 'success');
   } else {
     errEl.textContent = data.error || 'Lỗi.';
     errEl.classList.remove('d-none');

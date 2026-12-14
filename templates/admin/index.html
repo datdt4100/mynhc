@@ -1186,6 +1186,10 @@
               data-bs-toggle="modal" data-bs-target="#modalAddTeacher">
         <i class="bi bi-person-plus me-1"></i>Thêm giáo viên
       </button>
+      <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold" style="border-radius:8px; font-size:.78rem;"
+              onclick="openImportLoginCodes()">
+        <i class="bi bi-key me-1"></i>Nhập mã đăng nhập
+      </button>
       <button class="nav-toggle-btn btn btn-sm btn-outline-secondary fw-semibold align-items-center gap-1"
               style="border-radius:8px;font-size:.76rem;" onclick="toggleSideNav('teacherNav', this)">
         <i class="bi bi-layout-sidebar"></i>Tổ
@@ -1618,6 +1622,38 @@
           </button>
         </div>
       </form>
+    </div>
+  </div>
+</div>
+
+
+<!-- ══════════════════════════════════════════
+     MODAL: Nhập mã đăng nhập giáo viên (từ file Vietschool)
+══════════════════════════════════════════ -->
+<div class="modal fade" id="modalImportLoginCodes" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:16px; overflow:hidden;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#0c4a6e,#0EA5E9); border:none;">
+        <h5 class="modal-title fw-bold text-white">
+          <i class="bi bi-key me-2"></i>Nhập mã đăng nhập giáo viên
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-4">
+        <p class="text-muted mb-3" style="font-size:.85rem;">
+          Tải lên file "Danh sách tài khoản người dùng" xuất từ Vietschool. Hệ thống sẽ khớp giáo viên theo họ tên
+          (cột "Tên hiển thị"), ghi cột "Tên đăng nhập" vào làm mã đăng nhập mới, và giữ lại mã đăng nhập cũ
+          (không mất dữ liệu, không ghi đè lần kích hoạt đã có).
+        </p>
+        <input type="file" id="ilcFile" accept=".xlsx,.xls" class="form-control form-control-sm mb-3">
+        <button type="button" class="btn btn-sm btn-primary fw-bold" id="ilcSubmitBtn" onclick="submitImportLoginCodes()">
+          <i class="bi bi-upload me-1"></i>Tải lên và cập nhật
+        </button>
+        <div id="ilcResult" class="mt-3" style="display:none;"></div>
+      </div>
+      <div class="modal-footer border-top py-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
+      </div>
     </div>
   </div>
 </div>
@@ -2356,6 +2392,52 @@ function resetPassword(userId, userName, userType) {
     },
     { confirmText: 'Khôi phục', confirmClass: 'btn-warning' }
   );
+}
+
+function openImportLoginCodes() {
+  document.getElementById('ilcFile').value = '';
+  document.getElementById('ilcResult').style.display = 'none';
+  document.getElementById('ilcResult').innerHTML = '';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalImportLoginCodes')).show();
+}
+
+async function submitImportLoginCodes() {
+  const fileInput = document.getElementById('ilcFile');
+  const resultEl = document.getElementById('ilcResult');
+  if (!fileInput.files.length) {
+    showAlert('Vui lòng chọn file.', 'error');
+    return;
+  }
+  const btn = document.getElementById('ilcSubmitBtn');
+  btn.disabled = true;
+  const fd = new FormData();
+  fd.append('file', fileInput.files[0]);
+  try {
+    const res = await fetch('/admin/teachers/import-login-codes', { method: 'POST', body: fd });
+    const data = await res.json();
+    resultEl.style.display = 'block';
+    if (!data.ok) {
+      resultEl.innerHTML = `<div class="alert alert-danger mb-0">${data.error || 'Lỗi.'}</div>`;
+      return;
+    }
+    let html = `<div class="alert alert-success mb-2">Đã cập nhật <strong>${data.updated}</strong> giáo viên`
+      + (data.unchanged ? `, ${data.unchanged} đã đúng từ trước` : '')
+      + ` (tổng ${data.total} dòng trong file).</div>`;
+    if (data.unmatched && data.unmatched.length) {
+      html += `<div class="alert alert-warning mb-0"><strong>${data.unmatched.length} dòng không khớp được:</strong>`
+        + `<ul class="mb-0 mt-1" style="font-size:.8rem;">`
+        + data.unmatched.slice(0, 30).map(x => `<li>${_esc(x)}</li>`).join('')
+        + (data.unmatched.length > 30 ? `<li>… còn ${data.unmatched.length - 30} dòng nữa</li>` : '')
+        + `</ul></div>`;
+    }
+    resultEl.innerHTML = html;
+    if (data.updated) setTimeout(() => location.reload(), 2500);
+  } catch (e) {
+    resultEl.style.display = 'block';
+    resultEl.innerHTML = `<div class="alert alert-danger mb-0">Lỗi kết nối.</div>`;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function filterTeachers() {

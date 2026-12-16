@@ -140,19 +140,30 @@ def fetch_nghiphep_xlsx(out_path=None, headless=True, debug_dir=None, timeout_ms
             frame = [f for f in pg.frames if "ReportMaster" in f.url][0]
             try:
                 frame.click("#btView", timeout=timeout_ms)
-                pg.wait_for_timeout(3000)
             except PwTimeout as e:
                 shot(pg, "btview_timeout.png")
                 raise FetchError(f"Không bấm được 'Xem dữ liệu': {e}")
 
-            row_count = frame.evaluate(
-                """()=>{
-                  const el=[...document.querySelectorAll('.wj-flexgrid')][0]; if(!el) return -1;
-                  const g=wijmo.Control.getControl(el);
-                  const items=g.collectionView?g.collectionView.sourceCollection:g.itemsSource;
-                  return items ? items.length : -1;
-                }"""
-            )
+            # Môi trường production (container ít CPU/RAM hơn máy local) có thể
+            # render bảng Wijmo chậm hơn hẳn — chờ cố định 1 lần rồi đọc ngay dễ
+            # bắt trúng lúc bảng chưa kịp dựng xong. Thay bằng vòng lặp kiểm tra
+            # lặp lại trong một khoảng thời gian đủ dài (tối đa ~ timeout_ms*1.5).
+            row_count = -1
+            deadline = time.time() + max(timeout_ms, 30000) / 1000.0 * 1.5
+            while time.time() < deadline:
+                row_count = frame.evaluate(
+                    """()=>{
+                      const el=[...document.querySelectorAll('.wj-flexgrid')][0]; if(!el) return -1;
+                      const g=wijmo.Control.getControl(el);
+                      if(!g) return -1;
+                      const items=g.collectionView?g.collectionView.sourceCollection:g.itemsSource;
+                      return items ? items.length : -1;
+                    }"""
+                )
+                if row_count > 0:
+                    break
+                pg.wait_for_timeout(1000)
+
             if row_count <= 0:
                 shot(pg, "empty_grid.png")
                 raise FetchError(f"Bảng dữ liệu rỗng hoặc chưa tải xong (row_count={row_count})")

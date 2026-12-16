@@ -1199,14 +1199,23 @@ def _teacher_slot_busy(conn, teacher_id, day, session, start, end, subject, excl
 
 
 def _room_slot_booked(conn, location, day, session, start, end, subject, exclude_class_id=None) -> bool:
-    """Venue already used by an overlapping class. Thể dục classes may share a venue with each other."""
+    """Venue already used by an overlapping class, or marked busy on the external room schedule
+    (lịch phòng). Thể dục classes may share a venue with each other. Must stay in sync with
+    _available_rooms() — the picker that lists rooms must reject the same things this write-side
+    check rejects, otherwise a room can show as available but fail (or worse, the other way around)."""
     cond = and_(classes.c.location == location, _slot_overlap(day, session, start, end))
     if exclude_class_id:
         cond = and_(cond, classes.c.id != exclude_class_id)
     rows = conn.execute(select(classes.c.subject).where(cond)).fetchall()
     if _is_pe_subject(subject):
         rows = [r for r in rows if not _is_pe_subject(r.subject)]
-    return bool(rows)
+    if rows:
+        return True
+    ext_busy = conn.execute(select(room_external_busy.c.id).where(and_(
+        room_external_busy.c.room_name == location,
+        room_external_busy.c.day_of_week == day, room_external_busy.c.session_type == session,
+        room_external_busy.c.tiet >= start, room_external_busy.c.tiet <= end))).fetchone()
+    return ext_busy is not None
 
 
 def _available_rooms(conn, dow, st, ss, dur, grade, subject, exclude_class_id=None):
@@ -3178,6 +3187,8 @@ def admin_rooms_upload():
 def admin_rooms_clear():
     with engine.connect() as conn:
         conn.execute(text("DELETE FROM rooms"))
+        conn.execute(text("DELETE FROM room_external_busy"))
+        conn.execute(text("DELETE FROM room_grade_slots"))
         conn.commit()
     return jsonify(ok=True)
 

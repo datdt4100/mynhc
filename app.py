@@ -10950,7 +10950,10 @@ def admin_vietschool_sync_detail():
         "session_date": r.session_date, "kind": "insert" if r.old_status is None else "upgrade",
         "old_status": r.old_status or "", "ts": r.ts,
     } for r in rows]
+    subjects_all = sorted({it["subject"] for it in items if it["subject"]})
+    topics_all = sorted({it["chuyen_de"] for it in items if it["chuyen_de"]})
     return render_template("admin/vietschool_sync_detail.html", items=items,
+                           subjects=subjects_all, topics=topics_all,
                            d_from=d_from.isoformat(), d_to=d_to.isoformat())
 
 

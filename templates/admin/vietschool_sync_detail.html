@@ -2,6 +2,14 @@
 {% block title %}Chi tiết đồng bộ Vietschool — Admin{% endblock %}
 
 {% block content %}
+<style>
+  .vs-filter-tab {
+    padding: 4px 14px; font-size: .75rem; font-weight: 600; border-radius: 20px;
+    border: 1.5px solid #E2E8F0; background: #F8FAFC; color: #64748B; cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s; white-space: nowrap;
+  }
+  .vs-filter-tab.active { background: #0D9488; color: #fff; border-color: #0D9488; }
+</style>
 <div style="max-width:1200px;margin:0 auto;padding:24px 16px 24px;">
 
   <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap;">
@@ -13,7 +21,7 @@
       <h4 style="margin:0;font-size:1.1rem;font-weight:800;color:#0c4a6e;"><i class="bi bi-cloud-arrow-down me-2" style="color:#0D9488;"></i>Chi tiết đồng bộ phép từ Vietschool</h4>
       <div style="font-size:.75rem;color:#64748B;margin-top:1px;">Mỗi dòng là một buổi học đã được tự động ghi/nâng lên "vắng có phép" dựa trên dữ liệu Vietschool</div>
     </div>
-    <span style="background:#F0FDFA;border:1.5px solid #99F6E4;color:#0F766E;font-size:.75rem;font-weight:700;padding:4px 12px;border-radius:20px;margin-left:auto;">{{ items | length }} dòng</span>
+    <span id="vsCount" style="background:#F0FDFA;border:1.5px solid #99F6E4;color:#0F766E;font-size:.75rem;font-weight:700;padding:4px 12px;border-radius:20px;margin-left:auto;">{{ items | length }} dòng</span>
   </div>
 
   <form method="get" style="background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px;padding:12px 16px;margin-bottom:14px;display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
@@ -29,13 +37,49 @@
     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin_vietschool_sync_detail') }}">Mặc định (30 ngày)</a>
   </form>
 
+  {% if items %}
+  <div style="background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px;padding:12px 16px;margin-bottom:14px;">
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="vsGradeTabs">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Khối</span>
+      <button class="vs-filter-tab active" data-grade="all" onclick="setVsGrade('all', this)">Tất cả</button>
+      {% for g in (10, 11, 12) %}
+      <button class="vs-filter-tab" data-grade="{{ g }}" onclick="setVsGrade('{{ g }}', this)">Khối {{ g }}</button>
+      {% endfor %}
+    </div>
+    {% if subjects %}
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="vsSubjectTabs">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Môn</span>
+      <button class="vs-filter-tab active" data-subject="" onclick="setVsSubject('', this)">Tất cả</button>
+      {% for s in subjects %}
+      <button class="vs-filter-tab" data-subject="{{ s }}" onclick="setVsSubject('{{ s|e }}', this)">{{ s }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if topics %}
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" id="vsTopicTabs">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:36px;">Chuyên đề</span>
+      <button class="vs-filter-tab active" data-topic="__all__" onclick="setVsTopic(null, this)">Tất cả</button>
+      <button class="vs-filter-tab" data-topic="" onclick="setVsTopic('', this)">Cơ bản</button>
+      {% for t in topics %}
+      <button class="vs-filter-tab" data-topic="{{ t }}" onclick="setVsTopic('{{ t|e }}', this)">{{ t }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <span style="font-size:.74rem;font-weight:700;color:#374151;min-width:72px;">Tìm kiếm</span>
+      <input type="search" id="vsSearch" placeholder="Tìm học sinh, lớp, GVCN hoặc giáo viên giảng dạy…" oninput="filterVsRows()"
+             class="form-control form-control-sm" style="width:300px;">
+    </div>
+  </div>
+  {% endif %}
+
   {% if not items %}
   <div style="background:#F8FAFC;border:1.5px dashed #CBD5E1;border-radius:12px;padding:32px;text-align:center;color:#64748B;font-size:.85rem;">
     Không có buổi nào được cập nhật tự động trong khoảng thời gian này.
   </div>
   {% else %}
   <div style="overflow-x:auto;border:1.5px solid #E2E8F0;border-radius:12px;">
-    <table class="table table-sm mb-0" style="font-size:.78rem;">
+    <table class="table table-sm mb-0" id="vsTable" style="font-size:.78rem;">
       <thead style="background:#F8FAFC;">
         <tr>
           <th style="padding:8px 10px;">Học sinh</th>
@@ -52,7 +96,8 @@
       </thead>
       <tbody>
         {% for it in items %}
-        <tr>
+        <tr data-grade="{{ it.grade }}" data-subject="{{ it.subject }}" data-topic="{{ it.chuyen_de }}"
+            data-search="{{ (it.student_name ~ ' ' ~ it.class_name ~ ' ' ~ it.gvcn_name ~ ' ' ~ it.teacher_name) | lower }}">
           <td style="padding:7px 10px;font-weight:600;">{{ it.student_name }}</td>
           <td style="padding:7px 10px;">{{ it.class_name }}</td>
           <td style="padding:7px 10px;">K{{ it.grade }}</td>
@@ -74,7 +119,52 @@
       </tbody>
     </table>
   </div>
+  <div id="vsEmpty" style="display:none;background:#F8FAFC;border:1.5px dashed #CBD5E1;border-radius:12px;padding:32px;text-align:center;color:#64748B;font-size:.85rem;margin-top:14px;">
+    Không có dòng nào khớp bộ lọc.
+  </div>
   {% endif %}
 
 </div>
+
+<script>
+let _vsGrade = 'all', _vsSubject = '', _vsTopic = null;
+
+function setVsGrade(g, btn) {
+  _vsGrade = g;
+  document.querySelectorAll('#vsGradeTabs .vs-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterVsRows();
+}
+function setVsSubject(s, btn) {
+  _vsSubject = s;
+  document.querySelectorAll('#vsSubjectTabs .vs-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterVsRows();
+}
+function setVsTopic(t, btn) {
+  _vsTopic = t;
+  document.querySelectorAll('#vsTopicTabs .vs-filter-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filterVsRows();
+}
+
+function filterVsRows() {
+  const q = (document.getElementById('vsSearch')?.value || '').trim().toLowerCase();
+  const rows = document.querySelectorAll('#vsTable tbody tr[data-grade]');
+  let visible = 0;
+  rows.forEach(tr => {
+    const matchGrade   = _vsGrade === 'all' || tr.dataset.grade === _vsGrade;
+    const matchSubject = !_vsSubject || tr.dataset.subject === _vsSubject;
+    const matchTopic   = _vsTopic === null || (tr.dataset.topic || '') === _vsTopic;
+    const matchSearch  = !q || (tr.dataset.search || '').includes(q);
+    const match = matchGrade && matchSubject && matchTopic && matchSearch;
+    tr.style.display = match ? '' : 'none';
+    if (match) visible++;
+  });
+  const empty = document.getElementById('vsEmpty');
+  if (empty) empty.style.display = (visible === 0) ? 'block' : 'none';
+  const count = document.getElementById('vsCount');
+  if (count) count.textContent = visible + ' dòng';
+}
+</script>
 {% endblock %}

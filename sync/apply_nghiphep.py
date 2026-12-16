@@ -8,20 +8,25 @@ QUY TẮC (đọc kỹ trước khi đổi):
     Vietschool KHÔNG được tự động ghi — một đơn phụ huynh không xin phép không
     có nghĩa là mynhc nên tự ghi "vắng không phép"; việc đó vẫn do giáo viên/
     giám thị quyết định khi điểm danh trực tiếp.
-  - CHỈ BỔ SUNG PHÉP, không bao giờ hạ cấp hay xoá trạng thái đã có:
-      · Buổi chưa có dòng điểm danh nào → ghi mới "E" (vắng có phép).
-      · Buổi đã bị đánh dấu "A" (vắng không phép) → nâng lên "E" nếu Vietschool
-        xác nhận có phép (trường hợp phụ huynh xin phép trễ vài ngày sau khi giám
-        thị đã điểm danh "không phép"). Mỗi lần cập nhật chỉ xét lại các buổi trong
-        CỬA SỔ 30 NGÀY gần nhất (không rà toàn bộ lịch sử) — đủ thời gian cho phụ
-        huynh nộp đơn trễ nhưng không bất ngờ "lật" lại điểm danh đã quá cũ/đã chốt.
+  - CHỈ NÂNG CẤP, không bao giờ tự tạo điểm danh mới và không bao giờ hạ cấp hay
+    xoá trạng thái đã có:
+      · Buổi CHƯA có dòng điểm danh nào → KHÔNG đụng tới. Việc điểm danh buổi đó vẫn
+        do giám thị/giáo viên làm trực tiếp như bình thường; sync không tự tạo thay.
+      · Buổi đã bị đánh dấu "A" (vắng không phép) → nâng lên "E" (vắng có phép) nếu
+        Vietschool xác nhận có phép (trường hợp phụ huynh xin phép trễ vài ngày sau
+        khi giám thị đã điểm danh "không phép"). Mỗi lần cập nhật chỉ xét lại các
+        buổi trong CỬA SỔ 30 NGÀY gần nhất (không rà toàn bộ lịch sử) — đủ thời gian
+        cho phụ huynh nộp đơn trễ nhưng không bất ngờ "lật" lại điểm danh đã cũ/đã chốt.
       · Buổi đã có trạng thái khác (P, L, hoặc đã là E) → giữ nguyên, không đụng tới.
     Việc nâng cấp là THEO TỪNG BUỔI HỌC (mỗi lớp-ngày là một buổi riêng, học sinh học
-    nhiều lớp trong ngày thì xét từng lớp độc lập) — không áp dụng phép cho cả ngày.
-  - Không tự tạo "buổi đã điểm danh" (attendance_sessions) — chỉ thêm/nâng cấp đúng
-    dòng của (các) học sinh có phép, các học sinh khác trong lớp vẫn ở trạng
-    thái "chưa điểm danh" (mặc định C khi giám thị mở buổi đó ra xem), đúng
-    như hành vi hiện có của mynhc khi một dòng điểm danh chưa tồn tại.
+    nhiều lớp trong ngày thì xét từng lớp độc lập).
+    LƯU Ý QUAN TRỌNG: báo cáo "Danh sách nghỉ phép" của Vietschool chỉ cho biết NGÀY
+    có phép, không phân biệt buổi sáng/chiều hay tiết học cụ thể. Vì vậy script này
+    CHỦ ĐỘNG CHỈ nâng cấp từ "A" (một người — giám thị — đã trực tiếp xác nhận vắng
+    không phép ở ĐÚNG buổi đó) thay vì tự ý ghi phép vào buổi chưa ai điểm danh — nếu
+    tự ghi vào buổi trống sẽ có rủi ro gắn nhầm phép cho một buổi (vd. buổi chiều) mà
+    học sinh thật ra không nghỉ, chỉ vì Vietschool có phép cho một buổi khác (vd. sáng)
+    cùng ngày đó.
   - Không ghi cho ngày trong tương lai (buổi học chưa diễn ra).
   - Khớp học sinh theo (lớp chủ nhiệm, họ tên, ngày sinh) — ba trường này
     cùng khớp mới nhận; khớp sai một học sinh thì bỏ qua và liệt kê ra để
@@ -152,11 +157,11 @@ WINDOW_DAYS = 30   # chỉ xét lại các buổi trong N ngày gần nhất (đ
 def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
     """Với mỗi học sinh đã khớp, tìm các lớp (đang đăng ký) học đúng thứ của ngày nghỉ, trong
     cửa sổ `window_days` ngày gần nhất, rồi với từng buổi (lớp × ngày):
-      - chưa có dòng điểm danh nào → ghi mới 'E'
-      - đang là 'A' (không phép) → nâng lên 'E'
-      - trạng thái khác (P/L/đã là E) → bỏ qua, không đụng tới
-    Trả về (changed, skipped_existing, skipped_future, skipped_old) — `changed` gồm cả hai loại
-    ghi mới và nâng cấp, phân biệt qua changed[i]['kind'] ('insert' | 'upgrade')."""
+      - đang là 'A' (không phép) → nâng lên 'E' (vắng có phép)
+      - CHƯA có dòng điểm danh nào, hoặc đã có trạng thái khác (P/L/đã là E) → bỏ qua,
+        không đụng tới (xem lý do ở docstring module — Vietschool không phân biệt buổi).
+    Trả về (changed, skipped_existing, skipped_future, skipped_old) — mỗi phần tử của
+    `changed` có kind='upgrade' (giữ khoá này để phần hiển thị/log không phải đổi)."""
     C, E, A = appmod.classes, appmod.enrollments, appmod.attendance
     changed = []
     skipped_existing = skipped_future = skipped_old = 0
@@ -188,26 +193,20 @@ def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
                 ds = d.isoformat()
                 existing = conn.execute(select(A.c.id, A.c.status).where(and_(
                     A.c.class_id == c.id, A.c.student_id == sid, A.c.session_date == ds))).fetchone()
-                if existing and existing.status != "A":
+                if not existing or existing.status != "A":
                     skipped_existing += 1
                     continue
-                kind = "upgrade" if existing else "insert"
                 changed.append({
-                    "class_id": c.id, "student_id": sid, "date": ds, "kind": kind,
+                    "class_id": c.id, "student_id": sid, "date": ds, "kind": "upgrade",
                     "full_name": row["full_name"], "class_name": row["class_name"],
                     "subject": c.subject or "",
                 })
                 if not dry_run:
-                    if existing:
-                        conn.execute(update(A).where(A.c.id == existing.id).values(
-                            status="E", note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
-                    else:
-                        conn.execute(insert(A).values(
-                            class_id=c.id, student_id=sid, session_date=ds, status="E",
-                            note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
+                    conn.execute(update(A).where(A.c.id == existing.id).values(
+                        status="E", note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
                     conn.execute(insert(appmod.attendance_log).values(
                         class_id=c.id, student_id=sid, session_date=ds,
-                        old_status=("A" if existing else None), new_status="E",
+                        old_status="A", new_status="E",
                         old_note=None, new_note=SYNC_NOTE, actor=SYNC_ACTOR, ts=ts))
     return changed, skipped_existing, skipped_future, skipped_old
 
@@ -236,12 +235,9 @@ def main():
         if args.dry_run:
             conn.rollback()
 
-    n_insert = sum(1 for r in changed if r["kind"] == "insert")
-    n_upgrade = sum(1 for r in changed if r["kind"] == "upgrade")
     verb = "Sẽ" if args.dry_run else "Đã"
-    print(f"{verb} ghi mới: {n_insert} buổi vắng có phép (trước đó trống)")
-    print(f"{verb} nâng cấp: {n_upgrade} buổi (từ 'không phép' lên 'có phép')")
-    print(f"Bỏ qua (đã có trạng thái điểm danh khác): {skipped_existing}")
+    print(f"{verb} nâng cấp: {len(changed)} buổi (từ 'không phép' lên 'có phép')")
+    print(f"Bỏ qua (chưa điểm danh hoặc đã có trạng thái khác): {skipped_existing}")
     print(f"Bỏ qua (ngày trong tương lai): {skipped_future}")
     print(f"Bỏ qua (ngoài cửa sổ {WINDOW_DAYS} ngày gần nhất): {skipped_old}")
     if changed:

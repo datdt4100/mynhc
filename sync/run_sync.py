@@ -58,19 +58,18 @@ def main():
             _record_run(ok=False, error=str(e), rows_read=row_count)
             sys.exit(1)
 
-        n_insert = sum(1 for r in changed if r["kind"] == "insert")
-        n_upgrade = sum(1 for r in changed if r["kind"] == "upgrade")
+        n_upgrade = len(changed)
         print(f"Khớp {len(matched)}/{len(matched) + len(unmatched)} học sinh có ngày nghỉ có phép")
-        print(f"Ghi mới {n_insert} buổi, nâng cấp {n_upgrade} buổi (không phép → có phép) "
-              f"(bỏ qua {skipped_existing} đã có trạng thái khác, {skipped_future} ngày tương lai, "
-              f"{skipped_old} ngoài cửa sổ 30 ngày)")
+        print(f"Nâng cấp {n_upgrade} buổi (không phép → có phép) "
+              f"(bỏ qua {skipped_existing} chưa điểm danh hoặc đã có trạng thái khác, "
+              f"{skipped_future} ngày tương lai, {skipped_old} ngoài cửa sổ 30 ngày)")
         if unmatched:
             print(f"CẢNH BÁO: {len(unmatched)} học sinh không khớp được — xem log admin để kiểm tra:")
             for u in unmatched[:20]:
                 print(f"    - {u['full_name']} ({u['class_name']}, sinh {u['dob']}) — {u['reason']}")
 
         _record_run(ok=True, rows_read=row_count, matched=len(matched), unmatched=len(unmatched),
-                    inserted=n_insert, upgraded=n_upgrade, skipped_existing=skipped_existing)
+                    inserted=0, upgraded=n_upgrade, skipped_existing=skipped_existing)
     finally:
         try:
             os.remove(tmp_path)

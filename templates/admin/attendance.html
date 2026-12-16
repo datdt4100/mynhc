@@ -266,9 +266,7 @@ async function _loadVsSyncStatus() {
         (d.error ? ` — ${_esc(d.error)}` : '');
       return;
     }
-    const n = (d.inserted || 0) + (d.upgraded || 0);
-    el.innerHTML = `Cập nhật gần nhất <b>${_esc(d.ts)}</b> · ${n} buổi được bổ sung phép ` +
-      `(${d.inserted || 0} ghi mới, ${d.upgraded || 0} nâng từ "không phép") · ` +
+    el.innerHTML = `Cập nhật gần nhất <b>${_esc(d.ts)}</b> · ${d.upgraded || 0} buổi được nâng từ "không phép" lên "có phép" · ` +
       `khớp ${d.matched || 0}/${(d.matched || 0) + (d.unmatched || 0)} học sinh có ngày nghỉ`;
   } catch { el.textContent = 'Không tải được trạng thái đồng bộ.'; }
 }

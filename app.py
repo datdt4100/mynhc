@@ -335,6 +335,20 @@ attendance_log = Table(
     Column("ts", Text, nullable=False),
 )
 
+vietschool_sync_runs = Table(
+    "vietschool_sync_runs", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("ts", Text, nullable=False),
+    Column("ok", Integer, nullable=False),              # 1 = chạy xong, 0 = lỗi
+    Column("error", Text, nullable=True),
+    Column("rows_read", Integer, nullable=True),        # số dòng đọc được từ Vietschool
+    Column("matched", Integer, nullable=True),
+    Column("unmatched", Integer, nullable=True),
+    Column("inserted", Integer, nullable=True),         # buổi trống -> ghi phép mới
+    Column("upgraded", Integer, nullable=True),         # buổi "không phép" -> nâng lên "có phép"
+    Column("skipped_existing", Integer, nullable=True), # buổi đã có trạng thái khác, không đụng tới
+)
+
 password_reset_tokens = Table("password_reset_tokens", metadata,
     Column("id", Integer, primary_key=True),
     Column("token", Text, unique=True, nullable=False),
@@ -10878,6 +10892,66 @@ def _att_admin_sessions(args, limit=600):
 def admin_attendance_summary_data():
     """Aggregated (period) dashboard data — admin only; it lives in Quản lý lớp học / Quản lý học sinh next to the weekly dashboards."""
     return jsonify(_att_admin_summary(request.args))
+
+
+_VIETSCHOOL_SYNC_ACTOR = "sync:vietschool"   # phải khớp SYNC_ACTOR trong sync/apply_nghiphep.py
+
+
+@app.route("/admin/attendance/vietschool-sync-status")
+@admin_required
+def admin_vietschool_sync_status():
+    """Tóm tắt lần đồng bộ nghỉ phép Vietschool gần nhất — cho widget ở trang điểm danh.
+    Luôn đọc từ vietschool_sync_runs (ghi ở mọi lần chạy, kể cả lỗi) nên admin biết chắc
+    lần gần nhất có thật sự chạy và thành công hay không, không chỉ suy ra từ dữ liệu đã đổi."""
+    with engine.connect() as conn:
+        last_run = conn.execute(
+            select(vietschool_sync_runs).order_by(vietschool_sync_runs.c.id.desc())
+        ).fetchone()
+    if not last_run:
+        return jsonify(ok=True, has_run=False)
+    return jsonify(
+        ok=True, has_run=True, ts=last_run.ts, success=bool(last_run.ok), error=last_run.error,
+        rows_read=last_run.rows_read, matched=last_run.matched, unmatched=last_run.unmatched,
+        inserted=last_run.inserted, upgraded=last_run.upgraded, skipped_existing=last_run.skipped_existing,
+    )
+
+
+@app.route("/admin/attendance/vietschool-sync-detail")
+@admin_required
+def admin_vietschool_sync_detail():
+    """Danh sách chi tiết từng buổi đã được tự động bổ sung/nâng phép từ Vietschool."""
+    d_to = _att_parse_date(request.args.get("to")) or _today_vn()
+    d_from = _att_parse_date(request.args.get("from")) or (d_to - timedelta(days=30))
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(attendance_log, students.c.full_name.label("student_name"),
+                   students.c.class_name, students.c.grade,
+                   classes.c.subject, classes.c.chuyen_de,
+                   teachers.c.full_name.label("teacher_name"),
+                   homeroom_classes.c.gvcn_name)
+            .select_from(
+                attendance_log
+                .join(students, students.c.id == attendance_log.c.student_id)
+                .join(classes, classes.c.id == attendance_log.c.class_id)
+                .outerjoin(teachers, teachers.c.id == classes.c.teacher_id)
+                .outerjoin(homeroom_classes, homeroom_classes.c.class_name == students.c.class_name)
+            )
+            .where(and_(
+                attendance_log.c.actor == _VIETSCHOOL_SYNC_ACTOR,
+                attendance_log.c.session_date >= d_from.isoformat(),
+                attendance_log.c.session_date <= d_to.isoformat(),
+            ))
+            .order_by(attendance_log.c.ts.desc())
+        ).fetchall()
+    items = [{
+        "student_name": _name_fmt(r.student_name), "class_name": r.class_name, "grade": r.grade,
+        "gvcn_name": r.gvcn_name or "—", "subject": r.subject or "", "chuyen_de": r.chuyen_de or "",
+        "teacher_name": _name_fmt(r.teacher_name) if r.teacher_name else "—",
+        "session_date": r.session_date, "kind": "insert" if r.old_status is None else "upgrade",
+        "old_status": r.old_status or "", "ts": r.ts,
+    } for r in rows]
+    return render_template("admin/vietschool_sync_detail.html", items=items,
+                           d_from=d_from.isoformat(), d_to=d_to.isoformat())
 
 
 @app.route("/admin/attendance")

@@ -2,15 +2,23 @@
 và ghi các ngày nghỉ CÓ PHÉP vào điểm danh của mynhc.
 
 QUY TẮC (đọc kỹ trước khi đổi):
-  - Chỉ xử lý loại "P" (có phép) trong cột NghiPhep. Loại "K" (không phép) của
+  - Chỉ xử lý loại "P" (có phép) trong cột NghiPhep — coi MỌI mục "P" là hợp lệ,
+    không quan tâm Vietschool đang ở trạng thái "đã duyệt" hay "đang xử lý" (Vietschool
+    chỉ xuất ra "P" khi đơn đã được xác nhận là có phép). Loại "K" (không phép) của
     Vietschool KHÔNG được tự động ghi — một đơn phụ huynh không xin phép không
     có nghĩa là mynhc nên tự ghi "vắng không phép"; việc đó vẫn do giáo viên/
     giám thị quyết định khi điểm danh trực tiếp.
-  - Chỉ ĐIỀN VÀO CHỖ TRỐNG. Nếu buổi học đó học sinh đã có một dòng điểm danh
-    (do giám thị/admin/giáo viên cũ ghi, dù là P/L/E/A), KHÔNG được ghi đè.
-    Nhờ vậy chạy script này lại nhiều lần, hoặc chạy trễ, đều không làm hỏng
-    điểm danh đã có người xác nhận.
-  - Không tự tạo "buổi đã điểm danh" (attendance_sessions) — chỉ thêm đúng
+  - CHỈ BỔ SUNG PHÉP, không bao giờ hạ cấp hay xoá trạng thái đã có:
+      · Buổi chưa có dòng điểm danh nào → ghi mới "E" (vắng có phép).
+      · Buổi đã bị đánh dấu "A" (vắng không phép) → nâng lên "E" nếu Vietschool
+        xác nhận có phép (trường hợp phụ huynh xin phép trễ vài ngày sau khi giám
+        thị đã điểm danh "không phép"). Mỗi lần cập nhật chỉ xét lại các buổi trong
+        CỬA SỔ 30 NGÀY gần nhất (không rà toàn bộ lịch sử) — đủ thời gian cho phụ
+        huynh nộp đơn trễ nhưng không bất ngờ "lật" lại điểm danh đã quá cũ/đã chốt.
+      · Buổi đã có trạng thái khác (P, L, hoặc đã là E) → giữ nguyên, không đụng tới.
+    Việc nâng cấp là THEO TỪNG BUỔI HỌC (mỗi lớp-ngày là một buổi riêng, học sinh học
+    nhiều lớp trong ngày thì xét từng lớp độc lập) — không áp dụng phép cho cả ngày.
+  - Không tự tạo "buổi đã điểm danh" (attendance_sessions) — chỉ thêm/nâng cấp đúng
     dòng của (các) học sinh có phép, các học sinh khác trong lớp vẫn ở trạng
     thái "chưa điểm danh" (mặc định C khi giám thị mở buổi đó ra xem), đúng
     như hành vi hiện có của mynhc khi một dòng điểm danh chưa tồn tại.
@@ -31,7 +39,7 @@ import re
 import sys
 import unicodedata
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sync._env import load_env  # noqa: E402
@@ -39,7 +47,7 @@ from sync._env import load_env  # noqa: E402
 load_env(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
 import app as appmod  # noqa: E402  (import sau khi nạp .env để DATABASE_URL có sẵn nếu cần)
-from sqlalchemy import select, insert, and_  # noqa: E402
+from sqlalchemy import select, insert, update, and_  # noqa: E402
 
 LEAVE_RE = re.compile(r"\((\d{2})/(\d{2})/(\d{4})\)([A-Za-z]*)")
 CLASS_NAME_RE = re.compile(r"^\d{2}[A-Za-z]\d{2}$")  # ví dụ 10C01, 12A14 — khớp định dạng class_name của mynhc
@@ -138,13 +146,22 @@ def match_students(conn, rows):
     return matched, unmatched
 
 
-def apply_leave(conn, matched, today, dry_run=False):
-    """Với mỗi học sinh đã khớp, tìm các lớp (đang đăng ký) học đúng thứ của ngày nghỉ,
-    và chèn một dòng điểm danh 'E' nếu buổi đó CHƯA có dòng nào của học sinh này."""
+WINDOW_DAYS = 30   # chỉ xét lại các buổi trong N ngày gần nhất (đủ cho phép nộp trễ, không "lật" lịch sử cũ)
+
+
+def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
+    """Với mỗi học sinh đã khớp, tìm các lớp (đang đăng ký) học đúng thứ của ngày nghỉ, trong
+    cửa sổ `window_days` ngày gần nhất, rồi với từng buổi (lớp × ngày):
+      - chưa có dòng điểm danh nào → ghi mới 'E'
+      - đang là 'A' (không phép) → nâng lên 'E'
+      - trạng thái khác (P/L/đã là E) → bỏ qua, không đụng tới
+    Trả về (changed, skipped_existing, skipped_future, skipped_old) — `changed` gồm cả hai loại
+    ghi mới và nâng cấp, phân biệt qua changed[i]['kind'] ('insert' | 'upgrade')."""
     C, E, A = appmod.classes, appmod.enrollments, appmod.attendance
-    inserted = []
-    skipped_existing = skipped_future = 0
+    changed = []
+    skipped_existing = skipped_future = skipped_old = 0
     ts = appmod.now_vn()
+    window_start = today - timedelta(days=window_days)
 
     for row in matched:
         sid = row["student_id"]
@@ -163,27 +180,36 @@ def apply_leave(conn, matched, today, dry_run=False):
             if d > today:
                 skipped_future += 1
                 continue
+            if d < window_start:
+                skipped_old += 1
+                continue
             dow = d.weekday() + 2  # Thứ 2 (Mon) = 2 ... khớp quy ước day_of_week của mynhc
             for c in by_dow.get(dow, []):
                 ds = d.isoformat()
-                existing = conn.execute(select(A.c.id).where(and_(
+                existing = conn.execute(select(A.c.id, A.c.status).where(and_(
                     A.c.class_id == c.id, A.c.student_id == sid, A.c.session_date == ds))).fetchone()
-                if existing:
+                if existing and existing.status != "A":
                     skipped_existing += 1
                     continue
-                inserted.append({
-                    "class_id": c.id, "student_id": sid, "date": ds,
+                kind = "upgrade" if existing else "insert"
+                changed.append({
+                    "class_id": c.id, "student_id": sid, "date": ds, "kind": kind,
                     "full_name": row["full_name"], "class_name": row["class_name"],
                     "subject": c.subject or "",
                 })
                 if not dry_run:
-                    conn.execute(insert(A).values(
-                        class_id=c.id, student_id=sid, session_date=ds, status="E",
-                        note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
+                    if existing:
+                        conn.execute(update(A).where(A.c.id == existing.id).values(
+                            status="E", note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
+                    else:
+                        conn.execute(insert(A).values(
+                            class_id=c.id, student_id=sid, session_date=ds, status="E",
+                            note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
                     conn.execute(insert(appmod.attendance_log).values(
-                        class_id=c.id, student_id=sid, session_date=ds, old_status=None, new_status="E",
+                        class_id=c.id, student_id=sid, session_date=ds,
+                        old_status=("A" if existing else None), new_status="E",
                         old_note=None, new_note=SYNC_NOTE, actor=SYNC_ACTOR, ts=ts))
-    return inserted, skipped_existing, skipped_future
+    return changed, skipped_existing, skipped_future, skipped_old
 
 
 def main():
@@ -206,17 +232,21 @@ def main():
             if len(unmatched) > 30:
                 print(f"    … còn {len(unmatched) - 30} học sinh nữa")
 
-        inserted, skipped_existing, skipped_future = apply_leave(conn, matched, today, dry_run=args.dry_run)
+        changed, skipped_existing, skipped_future, skipped_old = apply_leave(conn, matched, today, dry_run=args.dry_run)
         if args.dry_run:
             conn.rollback()
 
-    verb = "Sẽ ghi" if args.dry_run else "Đã ghi"
-    print(f"{verb}: {len(inserted)} dòng điểm danh 'Vắng có phép' mới")
-    print(f"Bỏ qua (đã có dòng điểm danh từ trước): {skipped_existing}")
+    n_insert = sum(1 for r in changed if r["kind"] == "insert")
+    n_upgrade = sum(1 for r in changed if r["kind"] == "upgrade")
+    verb = "Sẽ" if args.dry_run else "Đã"
+    print(f"{verb} ghi mới: {n_insert} buổi vắng có phép (trước đó trống)")
+    print(f"{verb} nâng cấp: {n_upgrade} buổi (từ 'không phép' lên 'có phép')")
+    print(f"Bỏ qua (đã có trạng thái điểm danh khác): {skipped_existing}")
     print(f"Bỏ qua (ngày trong tương lai): {skipped_future}")
-    if inserted:
+    print(f"Bỏ qua (ngoài cửa sổ {WINDOW_DAYS} ngày gần nhất): {skipped_old}")
+    if changed:
         by_class = defaultdict(int)
-        for r in inserted:
+        for r in changed:
             by_class[(r["class_name"], r["subject"])] += 1
         for (cname, subj), n in sorted(by_class.items()):
             print(f"    {cname} — {subj}: {n} dòng")

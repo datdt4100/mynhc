@@ -99,12 +99,21 @@ def parse_xlsx(path):
 
 
 def match_students(conn, rows):
-    """Khớp (class_name, họ tên gấp nếp, dob) -> student_id. Trả về (matched, unmatched)."""
+    """Khớp (class_name, họ tên gấp nếp, dob) -> student_id. Trả về (matched, unmatched).
+
+    Vietschool xuất hiện cùng một học sinh nhiều lần dưới các "TenLop" khác nhau khi học
+    sinh đó thuộc một nhóm môn tự chọn/tổ hợp ngoài lớp chủ nhiệm (ví dụ '12T11') — mã này
+    tình cờ đúng định dạng lớp của mynhc nên vẫn được thử khớp, nhưng không phải lớp chủ
+    nhiệm nên sẽ không khớp. Trường hợp đó KHÔNG phải học sinh bị thiếu trong mynhc (dữ liệu
+    nghỉ phép thật của em đó thường đã vào đúng qua dòng lớp chủ nhiệm), nên ghi chú riêng
+    để admin khỏi phải tra tay mỗi lần."""
     S = appmod.students
     db_rows = conn.execute(select(S.c.id, S.c.full_name, S.c.class_name, S.c.dob)).fetchall()
     by_key = defaultdict(list)
+    by_name_dob = defaultdict(list)   # (full_name gấp nếp, dob) -> [(student_id, class_name)] — bỏ qua lớp
     for r in db_rows:
         by_key[(r.class_name, _fold(r.full_name), (r.dob or "").strip())].append(r.id)
+        by_name_dob[(_fold(r.full_name), (r.dob or "").strip())].append((r.id, r.class_name))
 
     matched, unmatched = [], []
     for row in rows:
@@ -112,8 +121,20 @@ def match_students(conn, rows):
         ids = by_key.get(key, [])
         if len(ids) == 1:
             matched.append({**row, "student_id": ids[0]})
+            continue
+        if ids:
+            reason = "trùng nhiều học sinh (cùng tên, cùng ngày sinh, cùng lớp trong mynhc) — cần admin kiểm tra tay"
         else:
-            unmatched.append({**row, "reason": "không tìm thấy" if not ids else "trùng nhiều học sinh"})
+            same_person = by_name_dob.get((_fold(row["full_name"]), row["dob"]), [])
+            real_classes = {cn for _sid, cn in same_person if cn != row["class_name"]}
+            if real_classes:
+                reason = (f"không phải lớp chủ nhiệm trong mynhc (lớp chủ nhiệm thật: "
+                          f"{', '.join(sorted(real_classes))}) — có thể là mã lớp/nhóm môn tự chọn bên "
+                          f"Vietschool; nghỉ phép thật của học sinh này thường đã được ghi qua lớp chủ nhiệm, "
+                          f"không cần xử lý thêm")
+            else:
+                reason = "không tìm thấy học sinh này trong mynhc (kiểm tra lại tên/ngày sinh/lớp giữa hai hệ thống)"
+        unmatched.append({**row, "reason": reason})
     return matched, unmatched
 
 

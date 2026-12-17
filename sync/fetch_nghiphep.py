@@ -1,10 +1,14 @@
-"""Tải báo cáo "Danh sách nghỉ phép" từ Vietschool (nhapdiem.truonghocviet.vn)
+"""KHÔNG CÒN DÙNG CHO SYNC CHÍNH — xem sync/fetch_duyet_xinphep.py.
+
+Lý do: báo cáo "Danh sách nghỉ phép" chỉ gộp phép theo NGÀY, không phân biệt được buổi
+sáng/chiều, nên không an toàn để tự động áp dụng theo buổi. sync/fetch_duyet_xinphep.py
+đọc từ màn "Duyệt xin phép" — cùng một nguồn phê duyệt, nhưng giữ nguyên buổi của từng đơn.
+File này được giữ lại chỉ để tham khảo/đối chiếu thủ công khi cần.
+
+Tải báo cáo "Danh sách nghỉ phép" từ Vietschool (nhapdiem.truonghocviet.vn)
 về một file Excel cục bộ, bằng cách điều khiển trình duyệt ẩn (Playwright) y như
 một người dùng thật: đăng nhập, vào Báo cáo & Thống kê > Khen thưởng - Vi phạm >
 Danh sách nghỉ phép, bấm "Tải về máy".
-
-Đây chỉ là BƯỚC TẢI FILE. Việc đọc file và ghi vào điểm danh mynhc nằm ở
-sync/apply_nghiphep.py (bước sau, cần xác nhận quy tắc ánh xạ trước khi ghi).
 
 Cần hai biến môi trường (đọc từ .env khi chạy local, hoặc đặt trong Render):
     VIETSCHOOL_USER

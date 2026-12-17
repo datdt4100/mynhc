@@ -27,9 +27,9 @@ QUY TẮC (đọc kỹ trước khi đổi):
   - Chỉ cập nhật khi học sinh THẬT SỰ có lớp trên mynhc đúng ngày + đúng buổi đó. Ví dụ
     Vietschool ghi có phép buổi sáng nhưng học sinh không học lớp nào buổi sáng hôm đó trên
     mynhc → bỏ qua, không có gì để cập nhật.
-  - Chép nguyên văn lý do xin nghỉ (cột LyDo bên Vietschool) vào ghi chú điểm danh của
-    mynhc, dạng "<lý do> — Nghỉ phép (đồng bộ từ Vietschool)" để vừa giữ lý do thật, vừa
-    biết đây là dòng tự động.
+  - Ghi chú điểm danh lấy NGUYÊN VĂN lý do xin nghỉ (cột LyDo bên Vietschool) — không thêm
+    nhãn "đồng bộ từ Vietschool" vào ghi chú (chỉ dùng nhãn đó khi đơn không có lý do, hoặc
+    trong updated_by/actor để tra vết ai/cái gì tạo ra dòng này).
 
 Chạy thử (không ghi gì, chỉ xem trước):
     python3 sync/apply_nghiphep.py --from 01/11/2026 --to 17/12/2026 --dry-run
@@ -152,7 +152,7 @@ def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
                     skipped_existing += 1
                     continue
                 kind = "upgrade" if existing else "insert"
-                note_text = f"{row['reason']} — {SYNC_NOTE}" if row.get("reason") else SYNC_NOTE
+                note_text = row["reason"] if row.get("reason") else SYNC_NOTE
                 changed.append({
                     "class_id": c.id, "student_id": sid, "date": ds, "kind": kind,
                     "full_name": row["full_name"], "class_name": row["class_name"],

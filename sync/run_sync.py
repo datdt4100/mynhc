@@ -33,7 +33,10 @@ def _record_run(ok, error=None, rows_read=None, matched=None, unmatched=None,
 
 def main():
     today = appmod._today_vn()
-    from_date = (today - timedelta(days=WINDOW_DAYS + 5)).strftime("%d/%m/%Y")  # dư vài ngày cho chắc
+    # Quét đúng 30 ngày gần nhất (= WINDOW_DAYS, khớp với cửa sổ apply_leave() xét lại) — không
+    # lấy dư ngày nào vì apply_leave() sẽ bỏ qua phần ngoài cửa sổ, chỉ tốn thêm dữ liệu/bộ nhớ
+    # vô ích. fetch_duyet_xinphep() tự chia nhỏ khoảng này thành từng tuần khi tải.
+    from_date = (today - timedelta(days=WINDOW_DAYS)).strftime("%d/%m/%Y")
     to_date = today.strftime("%d/%m/%Y")
 
     try:

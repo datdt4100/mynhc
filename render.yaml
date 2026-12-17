@@ -22,7 +22,7 @@ services:
     runtime: docker
     dockerfilePath: ./sync/Dockerfile
     dockerContext: .
-    dockerCommand: python3 sync/run_sync.py
+    dockerCommand: python3 sync/backfill_reason.py --dry-run
     schedule: '0 23 * * *'   # 23:00 UTC = 06:00 giờ Việt Nam (UTC+7), hằng ngày
     plan: 0.5c-512mb
     envVars:

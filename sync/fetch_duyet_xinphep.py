@@ -77,10 +77,21 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
                 pg.fill("#username", user)
                 pg.fill("#password", pw)
                 pg.click("#bt_login")
-                pg.wait_for_timeout(3000)
+                # Container Render có thể chậm hơn máy local — chờ-và-kiểm tra lặp lại việc
+                # rời khỏi trang đăng nhập thay vì chờ cố định 1 lần (cùng lý do với việc chờ
+                # bảng Wijmo bên dưới).
+                for _ in range(10):
+                    pg.wait_for_timeout(1000)
+                    if LOGIN_PATH_MARK not in pg.url:
+                        break
                 if LOGIN_PATH_MARK in pg.url:
                     shot(pg, "login_failed.png")
                     raise FetchError("Đăng nhập Vietschool thất bại — kiểm tra lại VIETSCHOOL_USER/PASS")
+                try:
+                    pg.wait_for_load_state("networkidle", timeout=timeout_ms)
+                except PwTimeout:
+                    pass
+                pg.wait_for_timeout(1000)
             except PwTimeout as e:
                 shot(pg, "login_timeout.png")
                 raise FetchError(f"Hết thời gian chờ khi đăng nhập: {e}")

@@ -15,6 +15,7 @@ import argparse
 import os
 import sys
 from collections import defaultdict
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sync._env import load_env  # noqa: E402
@@ -25,6 +26,27 @@ import app as appmod  # noqa: E402
 from sqlalchemy import select, update, insert, and_  # noqa: E402
 from sync.apply_nghiphep import SYNC_ACTOR, SYNC_NOTE, _fold  # noqa: E402
 from sync.fetch_duyet_xinphep import fetch_duyet_xinphep  # noqa: E402
+
+
+def _fetch_in_batches(d_from_iso, d_to_iso, batch_days=14):
+    """Gọi fetch_duyet_xinphep() nhiều lần cho từng đoạn ngắn thay vì một lần cho cả
+    khoảng dài — mỗi lần khởi động một trình duyệt MỚI rồi đóng hẳn, đảm bảo bộ nhớ được
+    giải phóng hoàn toàn giữa các đoạn (khác với việc chia nhỏ NGAY TRONG một phiên trình
+    duyệt, vẫn có thể bị rò rỉ bộ nhớ dần dần qua rất nhiều lượt tìm kiếm liên tiếp)."""
+    d0 = datetime.strptime(d_from_iso, "%Y-%m-%d").date()
+    d1 = datetime.strptime(d_to_iso, "%Y-%m-%d").date()
+    rows = []
+    cur = d0
+    while cur <= d1:
+        batch_end = min(cur + timedelta(days=batch_days - 1), d1)
+        f = cur.strftime("%d/%m/%Y")
+        t = batch_end.strftime("%d/%m/%Y")
+        print(f"  Đang tải đoạn {f} - {t}...")
+        batch_rows = fetch_duyet_xinphep(f, t, headless=True)
+        print(f"  -> {len(batch_rows)} đơn.")
+        rows.extend(batch_rows)
+        cur = batch_end + timedelta(days=1)
+    return rows
 
 
 def main():
@@ -51,10 +73,8 @@ def main():
     print(f"Có {len(affected)} dòng điểm danh cần dò lại lý do, từ {d_from} đến {d_to}.")
     print("Đang tải dữ liệu đơn xin phép từ Vietschool (có thể mất 1-2 phút tuỳ khoảng ngày)...")
 
-    from_date = "/".join(reversed(d_from.split("-")))
-    to_date = "/".join(reversed(d_to.split("-")))
-    rows = fetch_duyet_xinphep(from_date, to_date, headless=True)
-    print(f"Đã tải {len(rows)} đơn có phép đã duyệt từ Vietschool ({from_date} - {to_date}).")
+    rows = _fetch_in_batches(d_from, d_to)
+    print(f"Đã tải tổng cộng {len(rows)} đơn có phép đã duyệt từ Vietschool ({d_from} - {d_to}).")
 
     reason_by_key = defaultdict(list)
     for r in rows:

@@ -190,58 +190,80 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
                 pg.wait_for_timeout(500)
                 hide_overlays()
                 frame.select_option("#cboLoai", "DaDuyet", timeout=timeout_ms)
-                frame.fill("#txtTuNgay", from_date, timeout=timeout_ms)
-                frame.fill("#txtDenNgay", to_date, timeout=timeout_ms)
-                click_retry(lambda: frame.get_by_role("button", name="Tìm kiếm"), "Tìm kiếm")
             except PwTimeout as e:
                 shot(pg, "filter_timeout.png")
-                raise FetchError(f"Không lọc/tìm kiếm được trên màn Duyệt xin phép: {e}")
+                raise FetchError(f"Không lọc được trên màn Duyệt xin phép: {e}")
 
-            # Bảng Wijmo có thể render chậm trên container ít tài nguyên — chờ-và-kiểm tra lặp
-            # lại thay vì chờ cố định 1 lần (xem lý do ở fetch_nghiphep.py).
-            rows = None
-            deadline = time.time() + max(timeout_ms, 30000) / 1000.0 * 2
-            while time.time() < deadline:
-                rows = frame.evaluate(
-                    """() => {
-                      const el = [...document.querySelectorAll('.wj-flexgrid')][0]; if (!el) return null;
-                      const g = wijmo.Control.getControl(el); if (!g) return null;
-                      const items = g.collectionView ? g.collectionView.sourceCollection : g.itemsSource;
-                      return items || null;
-                    }"""
-                )
-                if rows is not None:
-                    break
-                pg.wait_for_timeout(1000)
-
-            if rows is None:
-                shot(pg, "empty_grid.png")
-                raise FetchError("Bảng đơn xin phép rỗng hoặc chưa tải xong")
-
+            # Lưới có thể trả về hàng nghìn dòng cho cả khoảng [from_date, to_date] — trên
+            # container 512MB của Cron Job, giữ hết số đó trong bộ nhớ trình duyệt CÙNG LÚC
+            # từng làm Chromium hết bộ nhớ. Chia nhỏ khoảng ngày thành từng đoạn NGẮN, tìm kiếm
+            # và đọc xong đoạn nào thì dọn lưới đoạn đó trước khi sang đoạn kế — chỉ đăng nhập
+            # một lần, không phải mở lại trình duyệt/đăng nhập lại cho mỗi đoạn.
+            d0 = datetime.strptime(from_date, "%d/%m/%Y").date()
+            d1 = datetime.strptime(to_date, "%d/%m/%Y").date()
             out = []
-            for r in rows:
-                if r.get("TrangThai") != "P":
-                    continue  # 'T' = từ chối, loại bỏ
-                cname = _extract_class_name(r.get("TenLop"))
-                if not cname:
-                    continue
+            chunk_days = 7
+            cur = d0
+            while cur <= d1:
+                chunk_end = min(cur + timedelta(days=chunk_days - 1), d1)
                 try:
-                    d = datetime.strptime(r["NgayXinPhep"], "%d/%m/%Y").date()
-                except (KeyError, ValueError, TypeError):
-                    continue
-                loai = (r.get("LoaiXinPhep") or "").lower()
-                if "sáng" in loai:
-                    ses = "morning"
-                elif "chiều" in loai:
-                    ses = "afternoon"
-                else:
-                    continue  # dạng không nhận diện được buổi — bỏ qua, không đoán đại
-                out.append({
-                    "class_name": cname,
-                    "full_name": (r.get("HoTen") or "").strip(),
-                    "date": d,
-                    "session_type": ses,
-                })
+                    hide_overlays()
+                    frame.fill("#txtTuNgay", cur.strftime("%d/%m/%Y"), timeout=timeout_ms)
+                    frame.fill("#txtDenNgay", chunk_end.strftime("%d/%m/%Y"), timeout=timeout_ms)
+                    click_retry(lambda: frame.get_by_role("button", name="Tìm kiếm"), "Tìm kiếm")
+                except PwTimeout as e:
+                    shot(pg, f"filter_timeout_{cur.isoformat()}.png")
+                    raise FetchError(f"Không tìm kiếm được đoạn {cur.isoformat()}–{chunk_end.isoformat()}: {e}")
+
+                rows = None
+                deadline = time.time() + max(timeout_ms, 30000) / 1000.0 * 2
+                while time.time() < deadline:
+                    rows = frame.evaluate(
+                        """() => {
+                          const el = [...document.querySelectorAll('.wj-flexgrid')][0]; if (!el) return null;
+                          const g = wijmo.Control.getControl(el); if (!g) return null;
+                          const items = g.collectionView ? g.collectionView.sourceCollection : g.itemsSource;
+                          return items || null;
+                        }"""
+                    )
+                    if rows is not None:
+                        break
+                    pg.wait_for_timeout(1000)
+                if rows is None:
+                    shot(pg, f"empty_grid_{cur.isoformat()}.png")
+                    raise FetchError(f"Bảng đơn xin phép rỗng hoặc chưa tải xong (đoạn {cur.isoformat()})")
+
+                for r in rows:
+                    if r.get("TrangThai") != "P":
+                        continue  # 'T' = từ chối, loại bỏ
+                    cname = _extract_class_name(r.get("TenLop"))
+                    if not cname:
+                        continue
+                    try:
+                        d = datetime.strptime(r["NgayXinPhep"], "%d/%m/%Y").date()
+                    except (KeyError, ValueError, TypeError):
+                        continue
+                    loai = (r.get("LoaiXinPhep") or "").lower()
+                    if "sáng" in loai:
+                        ses = "morning"
+                    elif "chiều" in loai:
+                        ses = "afternoon"
+                    else:
+                        continue  # dạng không nhận diện được buổi — bỏ qua, không đoán đại
+                    out.append({
+                        "class_name": cname,
+                        "full_name": (r.get("HoTen") or "").strip(),
+                        "date": d,
+                        "session_type": ses,
+                    })
+
+                # Giải phóng dữ liệu lưới của đoạn vừa đọc trước khi sang đoạn kế.
+                frame.evaluate(
+                    "() => { const el=[...document.querySelectorAll('.wj-flexgrid')][0];"
+                    " const g=el&&wijmo.Control.getControl(el); if (g) g.itemsSource=[]; }"
+                )
+                cur = chunk_end + timedelta(days=1)
+
             return out
         finally:
             browser.close()

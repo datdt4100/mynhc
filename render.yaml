@@ -24,7 +24,7 @@ services:
     dockerContext: .
     dockerCommand: python3 sync/backfill_reason.py
     schedule: '0 23 * * *'   # 23:00 UTC = 06:00 giờ Việt Nam (UTC+7), hằng ngày
-    plan: 0.5c-512mb
+    plan: 1c-2g   # tạm thời nâng để chạy sync/backfill_reason.py (tốn nhiều bộ nhớ hơn mức 512MB) — hạ lại 0.5c-512mb sau khi xong
     envVars:
       - key: VIETSCHOOL_USER
         sync: false   # nhập tay trong Render Dashboard, không commit

@@ -10948,7 +10948,7 @@ def admin_vietschool_sync_detail():
         "gvcn_name": r.gvcn_name or "—", "subject": r.subject or "", "chuyen_de": r.chuyen_de or "",
         "teacher_name": _name_fmt(r.teacher_name) if r.teacher_name else "—",
         "session_date": r.session_date, "kind": "insert" if r.old_status is None else "upgrade",
-        "old_status": r.old_status or "", "ts": r.ts,
+        "old_status": r.old_status or "", "ts": r.ts, "note": r.new_note or "",
     } for r in rows]
     subjects_all = sorted({it["subject"] for it in items if it["subject"]})
     topics_all = sorted({it["chuyen_de"] for it in items if it["chuyen_de"]})

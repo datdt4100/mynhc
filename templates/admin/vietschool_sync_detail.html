@@ -91,13 +91,14 @@
           <th style="padding:8px 10px;">GV giảng dạy</th>
           <th style="padding:8px 10px;">Ngày nghỉ</th>
           <th style="padding:8px 10px;">Loại cập nhật</th>
+          <th style="padding:8px 10px;">Ghi chú</th>
           <th style="padding:8px 10px;">Thời gian cập nhật</th>
         </tr>
       </thead>
       <tbody>
         {% for it in items %}
         <tr data-grade="{{ it.grade }}" data-subject="{{ it.subject }}" data-topic="{{ it.chuyen_de }}"
-            data-search="{{ (it.student_name ~ ' ' ~ it.class_name ~ ' ' ~ it.gvcn_name ~ ' ' ~ it.teacher_name) | lower }}">
+            data-search="{{ (it.student_name ~ ' ' ~ it.class_name ~ ' ' ~ it.gvcn_name ~ ' ' ~ it.teacher_name ~ ' ' ~ it.note) | lower }}">
           <td style="padding:7px 10px;font-weight:600;">{{ it.student_name }}</td>
           <td style="padding:7px 10px;">{{ it.class_name }}</td>
           <td style="padding:7px 10px;">K{{ it.grade }}</td>
@@ -113,6 +114,7 @@
             <span style="background:#F0FDFA;border:1px solid #99F6E4;color:#0F766E;font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:10px;white-space:nowrap;">Ghi mới</span>
             {% endif %}
           </td>
+          <td style="padding:7px 10px;color:#475569;max-width:220px;">{{ it.note }}</td>
           <td style="padding:7px 10px;color:#64748B;white-space:nowrap;">{{ it.ts }}</td>
         </tr>
         {% endfor %}

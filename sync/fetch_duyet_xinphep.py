@@ -45,7 +45,9 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
     """Đăng nhập Vietschool, mở Duyệt xin phép > Tất cả > Đã duyệt, lọc theo [from_date, to_date]
     (dd/mm/yyyy strings) rồi đọc toàn bộ danh sách ngay trên lưới (không cần tải file).
 
-    Trả về list[{"class_name", "full_name", "date": date, "session_type": "morning"|"afternoon"}]
+    Trả về list[{"class_name", "full_name", "date": date, "session_type": "morning"|"afternoon",
+    "reason": str}] — "reason" là lý do xin nghỉ phụ huynh/học sinh ghi trên Vietschool (cột
+    LyDo), để chép nguyên văn vào ghi chú điểm danh bên mynhc.
     — chỉ gồm các dòng TrangThai == 'P' (đã duyệt có phép; 'T' = từ chối, bị loại).
     Ném FetchError nếu có bước nào thất bại, kèm ảnh chụp màn hình vào debug_dir (nếu có).
     """
@@ -262,6 +264,7 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
                         "full_name": (r.get("HoTen") or "").strip(),
                         "date": d,
                         "session_type": ses,
+                        "reason": (r.get("LyDo") or "").strip(),
                     })
 
                 # Giải phóng dữ liệu lưới của đoạn vừa đọc trước khi sang đoạn kế.

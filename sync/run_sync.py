@@ -50,7 +50,7 @@ def main():
     try:
         with appmod.engine.begin() as conn:
             matched, unmatched = match_students(conn, rows)
-            changed, skipped_existing, skipped_future, skipped_old = apply_leave(
+            changed, skipped_existing, skipped_future, skipped_old, skipped_no_class = apply_leave(
                 conn, matched, today, dry_run=False)
     except Exception as e:
         print(f"LỖI khi xử lý/ghi dữ liệu: {e}", file=sys.stderr)
@@ -62,7 +62,7 @@ def main():
     print(f"Khớp {len(matched)}/{len(matched) + len(unmatched)} đơn có phép")
     print(f"Ghi mới {n_insert} buổi, nâng cấp {n_upgrade} buổi (không phép → có phép) "
           f"(bỏ qua {skipped_existing} đã có trạng thái khác, {skipped_future} ngày tương lai, "
-          f"{skipped_old} ngoài cửa sổ {WINDOW_DAYS} ngày)")
+          f"{skipped_old} ngoài cửa sổ {WINDOW_DAYS} ngày, {skipped_no_class} học sinh không học buổi đó trên mynhc)")
     if unmatched:
         print(f"CẢNH BÁO: {len(unmatched)} đơn không khớp được — xem log admin để kiểm tra:")
         for u in unmatched[:20]:

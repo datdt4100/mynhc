@@ -24,6 +24,12 @@ QUY TẮC (đọc kỹ trước khi đổi):
   - Khớp học sinh theo (lớp chủ nhiệm, họ tên) — màn "Duyệt xin phép" không có ngày sinh
     nên không dùng được như trước; khớp sai/trùng tên trong cùng lớp thì bỏ qua và liệt kê
     ra để admin tự kiểm tra, không đoán đại.
+  - Chỉ cập nhật khi học sinh THẬT SỰ có lớp trên mynhc đúng ngày + đúng buổi đó. Ví dụ
+    Vietschool ghi có phép buổi sáng nhưng học sinh không học lớp nào buổi sáng hôm đó trên
+    mynhc → bỏ qua, không có gì để cập nhật.
+  - Chép nguyên văn lý do xin nghỉ (cột LyDo bên Vietschool) vào ghi chú điểm danh của
+    mynhc, dạng "<lý do> — Nghỉ phép (đồng bộ từ Vietschool)" để vừa giữ lý do thật, vừa
+    biết đây là dòng tự động.
 
 Chạy thử (không ghi gì, chỉ xem trước):
     python3 sync/apply_nghiphep.py --from 01/11/2026 --to 17/12/2026 --dry-run
@@ -98,11 +104,15 @@ def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
       - chưa có dòng điểm danh nào → ghi mới 'E'
       - đang là 'A' (không phép) → nâng lên 'E'
       - trạng thái khác (P/L/đã là E) → bỏ qua, không đụng tới
-    Trả về (changed, skipped_existing, skipped_future, skipped_old) — `changed` gồm cả hai
-    loại ghi mới và nâng cấp, phân biệt qua changed[i]['kind'] ('insert' | 'upgrade')."""
+    Chỉ xét các buổi học sinh THẬT SỰ có lớp trên mynhc đúng ngày + đúng buổi đó (vd. Vietschool
+    ghi có phép buổi sáng nhưng trên mynhc học sinh không học lớp nào buổi sáng hôm đó thì bỏ
+    qua hẳn — không có gì để cập nhật).
+    Trả về (changed, skipped_existing, skipped_future, skipped_old, skipped_no_class) —
+    `changed` gồm cả hai loại ghi mới và nâng cấp, phân biệt qua changed[i]['kind']
+    ('insert' | 'upgrade')."""
     C, E, A = appmod.classes, appmod.enrollments, appmod.attendance
     changed = []
-    skipped_existing = skipped_future = skipped_old = 0
+    skipped_existing = skipped_future = skipped_old = skipped_no_class = 0
     ts = appmod.now_vn()
     window_start = today - timedelta(days=window_days)
 
@@ -117,8 +127,6 @@ def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
             .select_from(E.join(C, C.c.id == E.c.class_id))
             .where(and_(E.c.student_id == sid, appmod._registered_clause()))
         ).fetchall()
-        if not enrolled_classes:
-            continue
         by_dow_ses = defaultdict(list)
         for c in enrolled_classes:
             by_dow_ses[(c.day_of_week, c.session_type)].append(c)
@@ -132,7 +140,11 @@ def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
                 skipped_old += 1
                 continue
             dow = d.weekday() + 2  # Thứ 2 (Mon) = 2 ... khớp quy ước day_of_week của mynhc
-            for c in by_dow_ses.get((dow, row["session_type"]), []):
+            classes_this_slot = by_dow_ses.get((dow, row["session_type"]), [])
+            if not classes_this_slot:
+                skipped_no_class += 1
+                continue
+            for c in classes_this_slot:
                 ds = d.isoformat()
                 existing = conn.execute(select(A.c.id, A.c.status).where(and_(
                     A.c.class_id == c.id, A.c.student_id == sid, A.c.session_date == ds))).fetchone()
@@ -140,24 +152,25 @@ def apply_leave(conn, matched, today, dry_run=False, window_days=WINDOW_DAYS):
                     skipped_existing += 1
                     continue
                 kind = "upgrade" if existing else "insert"
+                note_text = f"{row['reason']} — {SYNC_NOTE}" if row.get("reason") else SYNC_NOTE
                 changed.append({
                     "class_id": c.id, "student_id": sid, "date": ds, "kind": kind,
                     "full_name": row["full_name"], "class_name": row["class_name"],
-                    "subject": c.subject or "",
+                    "subject": c.subject or "", "reason": row.get("reason") or "",
                 })
                 if not dry_run:
                     if existing:
                         conn.execute(update(A).where(A.c.id == existing.id).values(
-                            status="E", note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
+                            status="E", note=note_text, updated_by=SYNC_ACTOR, updated_at=ts))
                     else:
                         conn.execute(insert(A).values(
                             class_id=c.id, student_id=sid, session_date=ds, status="E",
-                            note=SYNC_NOTE, updated_by=SYNC_ACTOR, updated_at=ts))
+                            note=note_text, updated_by=SYNC_ACTOR, updated_at=ts))
                     conn.execute(insert(appmod.attendance_log).values(
                         class_id=c.id, student_id=sid, session_date=ds,
                         old_status=("A" if existing else None), new_status="E",
-                        old_note=None, new_note=SYNC_NOTE, actor=SYNC_ACTOR, ts=ts))
-    return changed, skipped_existing, skipped_future, skipped_old
+                        old_note=None, new_note=note_text, actor=SYNC_ACTOR, ts=ts))
+    return changed, skipped_existing, skipped_future, skipped_old, skipped_no_class
 
 
 def main():
@@ -183,7 +196,8 @@ def main():
             if len(unmatched) > 30:
                 print(f"    … còn {len(unmatched) - 30} đơn nữa")
 
-        changed, skipped_existing, skipped_future, skipped_old = apply_leave(conn, matched, today, dry_run=args.dry_run)
+        changed, skipped_existing, skipped_future, skipped_old, skipped_no_class = apply_leave(
+            conn, matched, today, dry_run=args.dry_run)
         if args.dry_run:
             conn.rollback()
 
@@ -195,6 +209,7 @@ def main():
     print(f"Bỏ qua (đã có trạng thái điểm danh khác): {skipped_existing}")
     print(f"Bỏ qua (ngày trong tương lai): {skipped_future}")
     print(f"Bỏ qua (ngoài cửa sổ {WINDOW_DAYS} ngày gần nhất): {skipped_old}")
+    print(f"Bỏ qua (học sinh không học buổi đó trên mynhc): {skipped_no_class}")
     if changed:
         by_class = defaultdict(int)
         for r in changed:

@@ -75,7 +75,7 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
             "--js-flags=--max-old-space-size=350",
         ])
         try:
-            ctx = browser.new_context()
+            ctx = browser.new_context(viewport={"width": 1024, "height": 720})
             ctx.route(re.compile(r"\.(png|jpe?g|gif|svg|woff2?|ttf|eot)(\?|$)", re.I),
                        lambda route: route.abort())
             pg = ctx.new_page()
@@ -172,6 +172,13 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
                 shot(pg, "no_duyet_frame.png")
                 raise FetchError("Không tìm thấy khung Duyệt xin phép sau khi mở menu")
 
+            # Menu "Tất cả" là một mega-menu liệt kê MỌI module của toàn hệ thống (hàng trăm
+            # mục) — DOM của nó vẫn còn trong trang dù đã đóng, chiếm bộ nhớ không cần thiết
+            # cho phần còn lại của tác vụ. Gỡ hẳn nó đi ngay sau khi đã dùng xong.
+            pg.evaluate(
+                "document.querySelectorAll('.mega-menu-vs, .dropdown-menu').forEach(e => e.remove())"
+            )
+
             try:
                 tree_clicked = False
                 for _ in range(20):
@@ -202,7 +209,7 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
             d0 = datetime.strptime(from_date, "%d/%m/%Y").date()
             d1 = datetime.strptime(to_date, "%d/%m/%Y").date()
             out = []
-            chunk_days = 7
+            chunk_days = 3
             cur = d0
             while cur <= d1:
                 chunk_end = min(cur + timedelta(days=chunk_days - 1), d1)

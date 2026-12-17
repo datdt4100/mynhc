@@ -65,9 +65,19 @@ def fetch_duyet_xinphep(from_date, to_date, headless=True, debug_dir=None, timeo
                 pass
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless, args=["--no-sandbox"])
+        # Lưới "Duyệt xin phép" có thể trả về hàng nghìn dòng (mỗi đơn 1 dòng, nhiều hơn hẳn
+        # báo cáo cũ gộp theo học sinh) — container Cron Job trên Render chỉ có 512MB, nên cần
+        # bớt tối đa chi phí bộ nhớ của Chromium: giới hạn heap V8, tắt /dev/shm (hay làm
+        # Chromium crash OOM trong container), và không tải ảnh (không cần hiển thị, chỉ cần
+        # đọc dữ liệu qua JS).
+        browser = p.chromium.launch(headless=headless, args=[
+            "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+            "--js-flags=--max-old-space-size=350",
+        ])
         try:
             ctx = browser.new_context()
+            ctx.route(re.compile(r"\.(png|jpe?g|gif|svg|woff2?|ttf|eot)(\?|$)", re.I),
+                       lambda route: route.abort())
             pg = ctx.new_page()
             pg.set_default_timeout(timeout_ms)
 

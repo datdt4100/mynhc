@@ -42,7 +42,19 @@ def _fetch_in_batches(d_from_iso, d_to_iso, batch_days=14):
         f = cur.strftime("%d/%m/%Y")
         t = batch_end.strftime("%d/%m/%Y")
         print(f"  Đang tải đoạn {f} - {t}...")
-        batch_rows = fetch_duyet_xinphep(f, t, headless=True)
+        last_err = None
+        batch_rows = None
+        for attempt in range(3):
+            try:
+                batch_rows = fetch_duyet_xinphep(f, t, headless=True)
+                break
+            except Exception as e:
+                last_err = e
+                print(f"  Lỗi lần {attempt + 1}: {e} — thử lại...")
+                import time as _time
+                _time.sleep(5)
+        if batch_rows is None:
+            raise RuntimeError(f"Không tải được đoạn {f} - {t} sau 3 lần thử: {last_err}")
         print(f"  -> {len(batch_rows)} đơn.")
         rows.extend(batch_rows)
         cur = batch_end + timedelta(days=1)
